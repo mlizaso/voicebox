@@ -225,17 +225,13 @@ def _get_versions_for_generation(generation_id: str, db: Session) -> tuple:
     """Get versions list and active version ID for a generation."""
     import json
 
-    versions_rows = (
-        db.query(DBGenerationVersion)
-        .filter_by(generation_id=generation_id)
-        .order_by(DBGenerationVersion.created_at)
-        .all()
-    )
+    from .versions import versions_with_active
+
+    versions_rows, active = versions_with_active(generation_id, db)
     if not versions_rows:
         return None, None
 
     versions = []
-    active_version_id = None
     for v in versions_rows:
         effects_chain = None
         if v.effects_chain:
@@ -252,14 +248,11 @@ def _get_versions_for_generation(generation_id: str, db: Session) -> tuple:
                 audio_path=v.audio_path,
                 effects_chain=effects_chain,
                 source_version_id=v.source_version_id,
-                is_default=v.is_default,
+                is_default=v is active,
                 created_at=v.created_at,
             )
         )
-        if v.is_default:
-            active_version_id = v.id
-
-    return versions, active_version_id
+    return versions, active.id if active is not None else None
 
 
 async def create_generation(
@@ -534,44 +527,42 @@ async def list_generations(
     # Execute query
     results = q.all()
 
-    # Convert to HistoryResponse with profile_name
-    items = []
-    for generation, profile_name in results:
-        versions, active_version_id = _get_versions_for_generation(generation.id, db)
-        items.append(
-            HistoryResponse(
-                id=generation.id,
-                profile_id=generation.profile_id,
-                profile_name=profile_name,
-                text=generation.text,
-                language=generation.language,
-                audio_path=generation.audio_path,
-                duration=generation.duration,
-                seed=generation.seed,
-                instruct=generation.instruct,
-                engine=generation.engine or "qwen",
-                model_size=generation.model_size,
-                max_chunk_chars=generation.max_chunk_chars,
-                crossfade_ms=generation.crossfade_ms,
-                normalize_audio=generation.normalize_audio,
-                source=generation.source,
-                status=generation.status or "completed",
-                error=generation.error,
-                is_favorited=bool(generation.is_favorited),
-                exact_request_sha256=generation.exact_request_sha256,
-                exact_envelope_sha256=generation.exact_envelope_sha256,
-                exact_effects_json=generation.exact_effects_json,
-                exact_voice_snapshot_json=generation.exact_voice_snapshot_json,
-                voice_binding_sha256=generation.voice_binding_sha256,
-                created_at=generation.created_at,
-                versions=versions,
-                active_version_id=active_version_id,
-            )
-        )
-
     return HistoryListResponse(
-        items=items,
+        items=[history_response(generation, profile_name, db) for generation, profile_name in results],
         total=total_count,
+    )
+
+
+def history_response(generation: DBGeneration, profile_name: str, db: Session) -> HistoryResponse:
+    """Serialize a generation's saved settings and versions for list and detail reads."""
+    versions, active_version_id = _get_versions_for_generation(generation.id, db)
+    return HistoryResponse(
+        id=generation.id,
+        profile_id=generation.profile_id,
+        profile_name=profile_name,
+        text=generation.text,
+        language=generation.language,
+        audio_path=generation.audio_path,
+        duration=generation.duration,
+        seed=generation.seed,
+        instruct=generation.instruct,
+        engine=generation.engine or "qwen",
+        model_size=generation.model_size,
+        max_chunk_chars=generation.max_chunk_chars,
+        crossfade_ms=generation.crossfade_ms,
+        normalize_audio=generation.normalize_audio,
+        source=generation.source,
+        status=generation.status or "completed",
+        error=generation.error,
+        is_favorited=bool(generation.is_favorited),
+        exact_request_sha256=generation.exact_request_sha256,
+        exact_envelope_sha256=generation.exact_envelope_sha256,
+        exact_effects_json=generation.exact_effects_json,
+        exact_voice_snapshot_json=generation.exact_voice_snapshot_json,
+        voice_binding_sha256=generation.voice_binding_sha256,
+        created_at=generation.created_at,
+        versions=versions,
+        active_version_id=active_version_id,
     )
 
 

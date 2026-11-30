@@ -13,7 +13,7 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AudioBars } from '@/components/AudioBars';
@@ -50,9 +50,10 @@ import {
   useDeleteGeneration,
   useExportGeneration,
   useExportGenerationAudio,
-  useHistory,
   useImportGeneration,
+  usePaginatedHistory,
 } from '@/lib/hooks/useHistory';
+import { invalidateStoriesWithGeneration } from '@/lib/hooks/useStories';
 import { cn } from '@/lib/utils/cn';
 import { formatDate, formatDuration, formatEngineName } from '@/lib/utils/format';
 import { useGenerationStore } from '@/stores/generationStore';
@@ -60,9 +61,6 @@ import { usePlayerStore } from '@/stores/playerStore';
 
 export function HistoryTable() {
   const { t } = useTranslation();
-  const [page, setPage] = useState(0);
-  const [allHistory, setAllHistory] = useState<HistoryResponse[]>([]);
-  const [total, setTotal] = useState(0);
   const [isScrolled, setIsScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -82,7 +80,6 @@ export function HistoryTable() {
   const [effectsChain, setEffectsChain] = useState<EffectConfig[]>([]);
   const [applyingEffects, setApplyingEffects] = useState(false);
   const [expandedVersionsId, setExpandedVersionsId] = useState<string | null>(null);
-  const limit = 20;
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -90,10 +87,17 @@ export function HistoryTable() {
     data: historyData,
     isLoading,
     isFetching,
-  } = useHistory({
-    limit,
-    offset: page * limit,
-  });
+    hasNextPage,
+    fetchNextPage,
+  } = usePaginatedHistory(20);
+  const history = useMemo(() => {
+    // An insertion between offset-based reads can push a row onto the next page.
+    const rows = new Map<string, HistoryResponse>();
+    for (const page of historyData?.pages ?? []) {
+      for (const row of page.items) rows.set(row.id, row);
+    }
+    return Array.from(rows.values());
+  }, [historyData]);
 
   const deleteGeneration = useDeleteGeneration();
   const clearFailed = useClearFailedGenerations();
@@ -126,57 +130,33 @@ export function HistoryTable() {
   const audioUrl = usePlayerStore((state) => state.audioUrl);
   const isPlayerVisible = !!audioUrl;
 
-  // Update accumulated history when new data arrives
-  useEffect(() => {
-    if (historyData?.items) {
-      setTotal(historyData.total);
-      if (page === 0) {
-        // Reset to first page
-        setAllHistory(historyData.items);
-      } else {
-        // Append new items, avoiding duplicates
-        setAllHistory((prev) => {
-          const existingIds = new Set(prev.map((item) => item.id));
-          const newItems = historyData.items.filter((item) => !existingIds.has(item.id));
-          return [...prev, ...newItems];
-        });
-      }
-    }
-  }, [historyData, page]);
-
-  // Reset to page 0 when deletions, imports, or generation completions occur
+  // Return to the newest entries after changes that can move rows between pages.
   const pendingCount = useGenerationStore((state) => state.pendingGenerationIds.size);
   const prevPendingCountRef = useRef(pendingCount);
   useEffect(() => {
     if (deleteGeneration.isSuccess || importGeneration.isSuccess || clearFailed.isSuccess) {
-      setPage(0);
-      setAllHistory([]);
+      scrollRef.current?.scrollTo({ top: 0 });
     }
   }, [deleteGeneration.isSuccess, importGeneration.isSuccess, clearFailed.isSuccess]);
 
   useEffect(() => {
     // A generation finished (pending count decreased) — scroll back to show it
-    if (
-      prevPendingCountRef.current > 0 &&
-      pendingCount < prevPendingCountRef.current &&
-      page !== 0
-    ) {
-      setPage(0);
-      setAllHistory([]);
+    if (pendingCount < prevPendingCountRef.current) {
+      scrollRef.current?.scrollTo({ top: 0 });
     }
     prevPendingCountRef.current = pendingCount;
-  }, [pendingCount, page]);
+  }, [pendingCount]);
 
   // Intersection Observer for infinite scroll
   useEffect(() => {
     const loadMoreEl = loadMoreRef.current;
-    if (!loadMoreEl) return;
+    if (!loadMoreEl || !hasNextPage || isFetching) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
         const target = entries[0];
-        if (target.isIntersecting && !isFetching && allHistory.length < total) {
-          setPage((prev) => prev + 1);
+        if (target.isIntersecting) {
+          void fetchNextPage({ cancelRefetch: false });
         }
       },
       {
@@ -188,7 +168,7 @@ export function HistoryTable() {
 
     observer.observe(loadMoreEl);
     return () => observer.disconnect();
-  }, [isFetching, allHistory.length, total]);
+  }, [fetchNextPage, hasNextPage, isFetching]);
 
   // Track scroll position for gradient effect
   useEffect(() => {
@@ -299,7 +279,7 @@ export function HistoryTable() {
   };
 
   const handleApplyEffects = (generationId: string) => {
-    const gen = allHistory.find((g) => g.id === generationId);
+    const gen = history.find((g) => g.id === generationId);
     const versions = gen?.versions ?? [];
     setEffectsTargetId(generationId);
     setEffectsTargetVersions(versions);
@@ -320,10 +300,11 @@ export function HistoryTable() {
         set_as_default: true,
       });
       queryClient.invalidateQueries({ queryKey: ['history'] });
+      void invalidateStoriesWithGeneration(queryClient, effectsTargetId);
 
       // If the player is currently on this generation, reload with the new version audio
       if (currentAudioId === effectsTargetId) {
-        const gen = allHistory.find((g) => g.id === effectsTargetId);
+        const gen = history.find((g) => g.id === effectsTargetId);
         if (gen) {
           const versionUrl = apiClient.getVersionAudioUrl(newVersion.id);
           setAudioWithAutoPlay(
@@ -352,6 +333,7 @@ export function HistoryTable() {
     try {
       await apiClient.setDefaultVersion(generationId, versionId);
       queryClient.invalidateQueries({ queryKey: ['history'] });
+      void invalidateStoriesWithGeneration(queryClient, generationId);
     } catch (error) {
       toast({
         title: 'Failed to switch version',
@@ -396,7 +378,7 @@ export function HistoryTable() {
     }
   };
 
-  if (isLoading && page === 0) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -404,8 +386,6 @@ export function HistoryTable() {
     );
   }
 
-  const history = allHistory;
-  const hasMore = allHistory.length < total;
   const failedCount = history.filter((g) => g.status === 'failed').length;
 
   const handleClearFailedConfirm = () => {
@@ -760,14 +740,14 @@ export function HistoryTable() {
             })}
 
             {/* Load more trigger element */}
-            {hasMore && (
+            {hasNextPage && (
               <div ref={loadMoreRef} className="flex items-center justify-center py-4">
                 {isFetching && <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />}
               </div>
             )}
 
             {/* End of list indicator */}
-            {!hasMore && history.length > 0 && (
+            {!hasNextPage && history.length > 0 && (
               <div className="text-center py-4 text-xs text-muted-foreground">
                 You've reached the end
               </div>

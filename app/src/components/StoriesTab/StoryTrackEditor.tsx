@@ -335,13 +335,13 @@ export function StoryTrackEditor({ storyId, items }: StoryTrackEditorProps) {
   const isActiveStory = playbackStoryId === storyId;
   const isCurrentlyPlaying = isPlaying && isActiveStory;
 
-  // Auto-activate this story when the editor is shown so playhead is visible
+  // Edits update the paused timeline. A running playback keeps its scheduled clips.
   useEffect(() => {
-    if (items.length > 0 && !isActiveStory) {
+    if (items.length > 0 && (!isActiveStory || !isPlaying)) {
       const totalDuration = getStoryDurationMs(items);
       setActiveStory(storyId, items, totalDuration);
     }
-  }, [storyId, items, isActiveStory, setActiveStory]);
+  }, [storyId, items, isActiveStory, isPlaying, setActiveStory]);
 
   // Sort items by start time for play
   const sortedItems = useMemo(() => {

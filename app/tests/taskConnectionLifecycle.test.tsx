@@ -237,6 +237,18 @@ test.each([
   expect(sources).toHaveLength(2);
 });
 
+test('regeneration completion refreshes cached stories that contain the changed take', async () => {
+  const sources = await mountProgress();
+  useGenerationStore.getState().removePendingStoryAdd('generation');
+  queryClient.setQueryData(['stories', 'edited'], { items: [{ generation_id: 'generation' }] });
+  queryClient.setQueryData(['stories', 'other'], { items: [{ generation_id: 'other' }] });
+  await act(async () => {
+    sources[0].onmessage!({ data: JSON.stringify({ id: 'generation', status: 'completed' }) });
+  });
+  expect(queryClient.getQueryState(['stories', 'edited'])?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(['stories', 'other'])?.isInvalidated).toBe(false);
+});
+
 test('current generation completion adds and autoplays exactly once', async () => {
   const sources = await mountProgress();
   const message = sources[0].onmessage!;

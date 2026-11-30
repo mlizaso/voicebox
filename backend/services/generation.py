@@ -801,6 +801,8 @@ async def _save_retry(
 
     Returns the audio path.
     """
+    from . import versions as versions_mod
+
     db.rollback()
     db.expire_all()
     generation = db.query(DBGeneration).populate_existing().filter_by(id=generation_id).one_or_none()
@@ -821,8 +823,6 @@ async def _save_retry(
     staged_predecessors: list[history._StagedGenerationAudio] = []
     try:
         if predecessor_path:
-            from . import versions as versions_mod
-
             unreferenced = versions_mod._unreferenced_managed_audio_paths(
                 [predecessor_path],
                 db,
@@ -833,6 +833,7 @@ async def _save_retry(
                 staged = history._stage_managed_generation_audio(stored_path)
                 if staged is not None:
                     staged_predecessors.append(staged)
+        versions_mod._clear_defaults(generation_id, db)
         generation.audio_path = publication.storage_path
         if duration is not None:
             generation.duration = duration

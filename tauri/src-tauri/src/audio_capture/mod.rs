@@ -18,6 +18,23 @@ pub const MAX_CAPTURE_SECONDS: u32 = 30;
 // Bound callback storage even if a device or timer misbehaves.
 pub const MAX_CAPTURE_SAMPLES: usize = 8_000_000;
 
+#[cfg(any(target_os = "linux", test))]
+fn select_monitor_device<T>(
+    devices: impl IntoIterator<Item = (String, T)>,
+    preferred: Option<&str>,
+) -> Option<T> {
+    let mut fallback = None;
+    for (name, device) in devices {
+        if Some(name.as_str()) == preferred {
+            return Some(device);
+        }
+        if fallback.is_none() && name.to_lowercase().contains("monitor") {
+            fallback = Some(device);
+        }
+    }
+    fallback
+}
+
 #[cfg(any(target_os = "windows", test))]
 fn capture_packet_bytes(
     frames: usize,
@@ -136,6 +153,32 @@ async fn wait_for_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_capture_requires_a_monitor_available_through_the_input_host() {
+        let named = |names: &[&str]| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(id, name)| ((*name).to_owned(), id))
+                .collect::<Vec<_>>()
+        };
+        let generic = ["default", "pulse", "USB Microphone"];
+        assert_eq!(
+            select_monitor_device(named(&generic), Some("speakers.monitor")),
+            None
+        );
+        let monitors = ["USB Microphone", "Monitor of HDMI", "speakers.monitor"];
+        assert_eq!(
+            select_monitor_device(named(&monitors), Some("speakers.monitor")),
+            Some(2)
+        );
+        assert_eq!(
+            select_monitor_device(named(&monitors), Some("unavailable.monitor")),
+            Some(1)
+        );
+        assert_eq!(select_monitor_device(named(&monitors), None), Some(1));
+    }
 
     #[test]
     fn malformed_device_packets_are_rejected_before_allocation() {

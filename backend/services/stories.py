@@ -58,6 +58,7 @@ from ..utils.disk_reservations import (
 )
 from . import deletion_journal
 from .history import _get_versions_for_generation
+from .versions import stored_audio_duration
 
 STORY_EXPORT_SAMPLE_RATE = 24_000
 STORY_EXPORT_BLOCK_FRAMES = 65_536
@@ -149,17 +150,47 @@ def _story_item_count(story_id: str, db: Session) -> int:
     return db.query(func.count(DBStoryItem.id)).filter_by(story_id=story_id).scalar() or 0
 
 
-def _trimmed_duration_ms(item: DBStoryItem, generation: DBGeneration) -> int | None:
-    """Convert stored audio duration to the clip's occupied timeline length."""
+_PinnedAudio = dict[tuple[str, str], tuple[str, float | None]]
+
+
+def _story_item_audio(
+    generation: DBGeneration, version_id: str | None, db: Session, pinned_audio: _PinnedAudio | None = None
+) -> tuple[str, float | None]:
+    """Resolve the same recording for both playback and timeline arithmetic."""
+    if version_id is None:
+        return generation.audio_path or "", generation.duration
+    key = (generation.id, version_id)
+    if pinned_audio is not None and key in pinned_audio:
+        return pinned_audio[key]
+
+    version = db.get(DBGenerationVersion, version_id)
+    if version is None or version.generation_id != generation.id:
+        source = ("", None)
+    else:
+        source = (version.audio_path, stored_audio_duration(version.audio_path))
+    if pinned_audio is not None:
+        pinned_audio[key] = source
+    return source
+
+
+def _trimmed_duration_ms(duration: float | None, trim_start_ms: int, trim_end_ms: int) -> int | None:
+    """Convert the chosen audio duration to its occupied timeline length."""
     try:
-        duration_ms = int(float(generation.duration) * 1000)
+        duration_ms = int(float(duration) * 1000)
     except (TypeError, ValueError, OverflowError):
         return None
-    trims = (item.trim_start_ms, item.trim_end_ms)
+    trims = (trim_start_ms, trim_end_ms)
     if any(type(trim) is not int or not 0 <= trim <= STORY_MAX_CLIP_MS for trim in trims):
         return None
     effective_duration_ms = duration_ms - sum(trims)
     return effective_duration_ms if effective_duration_ms > 0 else None
+
+
+def _item_length_ms(
+    item: DBStoryItem, generation: DBGeneration, db: Session, pinned_audio: _PinnedAudio | None = None
+) -> int | None:
+    _, duration = _story_item_audio(generation, item.version_id, db, pinned_audio)
+    return _trimmed_duration_ms(duration, item.trim_start_ms, item.trim_end_ms)
 
 
 def _generation_is_usable_story_audio(generation: DBGeneration) -> bool:
@@ -309,17 +340,12 @@ def _build_item_detail(
     generation: DBGeneration,
     profile_name: str,
     db: Session,
+    pinned_audio: _PinnedAudio | None = None,
 ) -> StoryItemDetail:
     """Build a StoryItemDetail with version info from a story item and its generation."""
     versions, active_version_id = _get_versions_for_generation(generation.id, db)
 
-    # Resolve the audio path: if version_id is set, use that version's audio
-    audio_path = generation.audio_path
-    if item.version_id and versions:
-        for v in versions:
-            if v.id == item.version_id:
-                audio_path = v.audio_path
-                break
+    audio_path, duration = _story_item_audio(generation, item.version_id, db, pinned_audio)
 
     return StoryItemDetail(
         id=item.id,
@@ -336,7 +362,7 @@ def _build_item_detail(
         text=generation.text,
         language=generation.language,
         audio_path=audio_path,
-        duration=generation.duration,
+        duration=duration or 0.0,
         seed=generation.seed,
         instruct=generation.instruct,
         engine=generation.engine,
@@ -537,8 +563,9 @@ async def get_story(
     )
 
     item_details = []
+    pinned_audio = {}
     for item, generation, profile_name in items:
-        item_details.append(_build_item_detail(item, generation, profile_name, db))
+        item_details.append(_build_item_detail(item, generation, profile_name, db, pinned_audio))
 
     response = StoryDetailResponse.model_validate(story)
     response.items = item_details
@@ -668,8 +695,9 @@ async def add_item_to_story(
             start_time_ms = 0
         else:
             max_end_time_ms = 0
+            pinned_audio = {}
             for item, gen in existing_items:
-                duration_ms = _trimmed_duration_ms(item, gen)
+                duration_ms = _item_length_ms(item, gen, db, pinned_audio)
                 if not _valid_timecode(item.start_time_ms) or duration_ms is None:
                     return None
                 item_end_ms = item.start_time_ms + duration_ms
@@ -837,21 +865,9 @@ async def trim_story_item(
 
     # Validate trim values don't exceed duration. Repeat the request-model
     # bounds here because services are also called directly by integrations.
-    if (
-        not isinstance(data.trim_start_ms, int)
-        or isinstance(data.trim_start_ms, bool)
-        or not isinstance(data.trim_end_ms, int)
-        or isinstance(data.trim_end_ms, bool)
-        or not 0 <= data.trim_start_ms <= STORY_MAX_CLIP_MS
-        or not 0 <= data.trim_end_ms <= STORY_MAX_CLIP_MS
-    ):
+    _, duration = _story_item_audio(generation, item.version_id, db)
+    if _trimmed_duration_ms(duration, data.trim_start_ms, data.trim_end_ms) is None:
         return None
-    try:
-        max_duration_ms = int(float(generation.duration) * 1000)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if data.trim_start_ms + data.trim_end_ms >= max_duration_ms:
-        return None  # Invalid trim - would result in zero or negative duration
 
     # Update trim values
     item.trim_start_ms = data.trim_start_ms
@@ -948,7 +964,7 @@ async def split_story_item(
     # Calculate effective duration and validate split point
     current_trim_start = getattr(item, "trim_start_ms", 0)
     current_trim_end = getattr(item, "trim_end_ms", 0)
-    effective_duration_ms = _trimmed_duration_ms(item, generation)
+    effective_duration_ms = _item_length_ms(item, generation, db)
     if effective_duration_ms is None:
         return None
     original_duration_ms = effective_duration_ms + current_trim_start + current_trim_end
@@ -966,13 +982,11 @@ async def split_story_item(
     # Calculate the absolute time in the original audio where we're splitting
     absolute_split_ms = current_trim_start + data.split_time_ms
 
-    # Update original clip: trim from the end
-    item.trim_end_ms = original_duration_ms - absolute_split_ms
-
     # Create new clip: starts after the split, trimmed from the start
     new_start_time_ms = item.start_time_ms + data.split_time_ms
     if not _valid_timecode(item.start_time_ms) or not _valid_timecode(new_start_time_ms):
         return None
+    item.trim_end_ms = original_duration_ms - absolute_split_ms
     new_item_id = str(uuid.uuid4())
     new_item = DBStoryItem(
         id=new_item_id,
@@ -1067,7 +1081,7 @@ async def duplicate_story_item(
     # Calculate effective duration
     current_trim_start = getattr(original_item, "trim_start_ms", 0)
     current_trim_end = getattr(original_item, "trim_end_ms", 0)
-    effective_duration_ms = _trimmed_duration_ms(original_item, generation)
+    effective_duration_ms = _item_length_ms(original_item, generation, db)
     if effective_duration_ms is None:
         return None
     new_start_time_ms = original_item.start_time_ms + effective_duration_ms + 200
@@ -1215,9 +1229,10 @@ async def reorder_story_items(
     # corrupt duration cannot leave a partially updated timeline pending.
     current_time_ms = 0
     positions: list[tuple[str, int]] = []
+    pinned_audio = {}
     for item_id in item_ids:
         item, generation, _profile_name = item_map[item_id]
-        duration_ms = _trimmed_duration_ms(item, generation)
+        duration_ms = _item_length_ms(item, generation, db, pinned_audio)
         if duration_ms is None or duration_ms > STORY_MAX_CLIP_MS:
             return None
         if current_time_ms + duration_ms > STORY_MAX_TIMELINE_MS:
@@ -1229,7 +1244,7 @@ async def reorder_story_items(
     for item_id, start_time_ms in positions:
         item, generation, profile_name = item_map[item_id]
         item.start_time_ms = start_time_ms
-        updated_items.append(_build_item_detail(item, generation, profile_name, db))
+        updated_items.append(_build_item_detail(item, generation, profile_name, db, pinned_audio))
 
     # Update story updated_at
     story.updated_at = datetime.utcnow()
@@ -1271,20 +1286,9 @@ async def set_story_item_version(
     if not generation:
         return None
 
-    # Validate version_id belongs to this generation if provided
-    if data.version_id:
-        from ..database import GenerationVersion as DBGenerationVersion
-
-        version = (
-            db.query(DBGenerationVersion)
-            .filter_by(
-                id=data.version_id,
-                generation_id=item.generation_id,
-            )
-            .first()
-        )
-        if not version:
-            return None
+    _, duration = _story_item_audio(generation, data.version_id, db)
+    if _trimmed_duration_ms(duration, item.trim_start_ms, item.trim_end_ms) is None:
+        return None
 
     item.version_id = data.version_id
 

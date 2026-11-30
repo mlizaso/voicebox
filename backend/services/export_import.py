@@ -29,7 +29,6 @@ from ..backends import resolve_tts_model_size
 from ..backends.mlx_tts_lifecycle import run_blocking_operation_cancellation_safe
 from ..database import (
     Generation as DBGeneration,
-    GenerationVersion as DBGenerationVersion,
     ProfileSample as DBProfileSample,
     VoiceProfile as DBVoiceProfile,
 )
@@ -62,6 +61,7 @@ from .profiles import (
     _profile_to_response,
     _validate_profile_fields,
 )
+from .versions import stored_audio_duration, versions_with_active
 
 logger = logging.getLogger(__name__)
 
@@ -1816,13 +1816,11 @@ async def export_generation_to_zip(generation_id: str, db: Session) -> ArchiveEx
     if not profile:
         raise ValueError(f"Profile {generation.profile_id} not found")
 
-    versions = (
-        db.query(DBGenerationVersion)
-        .filter_by(generation_id=generation_id)
-        .order_by(DBGenerationVersion.created_at)
-        .all()
-    )
-    if len(versions) > GENERATION_ARCHIVE_MAX_MEMBERS - 1:
+    versions, active_version = versions_with_active(generation_id, db)
+    if versions and not generation.audio_path:
+        active_version = next((version for version in versions if version.is_default), versions[0])
+    unversioned_active = bool(versions) and active_version is None
+    if len(versions) + unversioned_active > GENERATION_ARCHIVE_MAX_MEMBERS - 1:
         raise ArchiveExportLimitError(
             f"Generation contains too many versions to export (max {GENERATION_ARCHIVE_MAX_MEMBERS - 1})"
         )
@@ -1878,14 +1876,18 @@ async def export_generation_to_zip(generation_id: str, db: Session) -> ArchiveEx
             {
                 "id": version.id,
                 "label": version.label,
-                "is_default": version.is_default,
+                "is_default": version is active_version,
                 "effects_chain": effects_chain,
                 "filename": filename,
             }
         )
 
-    if not versions:
-        register_audio(generation.audio_path, index=0)
+    if active_version is None:
+        filename = register_audio(generation.audio_path, index=len(versions))
+        if unversioned_active:
+            # v1 readers select the default manifest entry. A retry can own a
+            # newer WAV without a version row while older takes remain pinned.
+            version_entries.append({"filename": filename, "is_default": True, "label": "active"})
 
     manifest = {
         "version": "1.0",
@@ -1912,7 +1914,14 @@ async def export_generation_to_zip(generation_id: str, db: Session) -> ArchiveEx
         },
         "versions": version_entries,
     }
+    active_audio_path = active_version.audio_path if active_version is not None else generation.audio_path
     db.rollback()
+    if versions:
+        # Older default switches left the previous take's duration on the
+        # generation. A v1 import validates this against the selected WAV.
+        duration = await run_blocking_operation_cancellation_safe(stored_audio_duration, active_audio_path)
+        if duration is not None:
+            manifest["generation"]["duration"] = duration
     return await _build_archive_export(
         json_members=(("manifest.json", _encoded_archive_json("manifest.json", manifest)),),
         file_members=tuple(file_members),

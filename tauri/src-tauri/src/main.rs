@@ -5,6 +5,7 @@ mod accessibility;
 mod audio_capture;
 mod audio_output;
 mod clipboard;
+mod file_export;
 mod focus_capture;
 #[cfg(desktop)]
 mod hotkey_monitor;
@@ -1394,6 +1395,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            file_export::select_export_file,
+            file_export::write_export_chunk,
+            file_export::finish_export_file,
             set_client_connection,
             get_client_connection,
             start_server,

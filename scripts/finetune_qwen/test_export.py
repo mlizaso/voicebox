@@ -1,10 +1,14 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
-from scripts.finetune_qwen.checkpoint import publish_checkpoint, read_checkpoint
-from scripts.finetune_qwen.export import merge_weights, retained_checkpoint
+from scripts.finetune_qwen.checkpoint import read_checkpoint
+from scripts.finetune_qwen.corpus import sha256
+from scripts.finetune_qwen.data import base_identity
+from scripts.finetune_qwen.export import export, merge_weights, retained_checkpoint
 
 
 def test_export_merges_adapters_and_embeds_only_the_chosen_speaker():
@@ -35,12 +39,62 @@ def test_export_refuses_incomplete_adapter_pairs():
         merge_weights({}, {"talker.q_proj.adapter_a": torch.ones(1, 2)}, torch.ones(1))
 
 
-def test_retained_validation_snapshot_does_not_change_best_pointer(tmp_path):
+def test_default_export_binds_the_model_to_the_selected_training_run(tmp_path, monkeypatch, publish_tiny_checkpoint):
+    base, run, output = (tmp_path / name for name in ("base", "run", "export"))
+    (base / "speech_tokenizer").mkdir(parents=True)
+    run.mkdir()
+    (base / "config.json").write_text(json.dumps({"tts_model_type": "base", "talker_config": {}}))
+    for name in (
+        "generation_config.json",
+        "tokenizer_config.json",
+        "preprocessor_config.json",
+        "vocab.json",
+        "merges.txt",
+        "speech_tokenizer/config.json",
+        "speech_tokenizer/model.safetensors",
+    ):
+        (base / name).write_bytes(b"fixture")
+    save_file(
+        {
+            "projection.weight": torch.zeros((2, 2), dtype=torch.bfloat16),
+            "talker.model.codec_embedding.weight": torch.zeros((3001, 2), dtype=torch.bfloat16),
+        },
+        base / "model.safetensors",
+    )
+    contract = {"base": base_identity(base), "reference_id": "first-voice"}
+    publish_tiny_checkpoint(
+        run,
+        {
+            "step": 5,
+            "best_step": 5,
+            "contract": contract,
+            "best_loss": 1.0,
+            "baseline": {"loss": 2.0},
+            "adapters": {"projection.adapter_a": torch.ones(1, 2), "projection.adapter_b": torch.ones(2, 1)},
+            "speaker": torch.ones(2),
+        },
+        kind="best",
+    )
+    monkeypatch.setattr("shutil.disk_usage", lambda _path: SimpleNamespace(free=12 * 2**30))
+    run_contract = run / "contract.json"
+    run_contract.write_text(json.dumps({**contract, "reference_id": "second-voice"}))
+    with pytest.raises(ValueError, match="contract"):
+        export(base, run, output)
+    assert not output.exists()
+
+    run_contract.write_text(json.dumps(contract, indent=2))
+    export(base, run, output)
+    manifest = json.loads((output / "voicebox_finetune.json").read_text())
+    assert manifest["contract_sha256"] == sha256(run_contract)
+    assert manifest["step"] == 5
+
+
+def test_retained_validation_snapshot_does_not_change_best_pointer(tmp_path, publish_tiny_checkpoint):
     contract = {"base": "hash"}
     (tmp_path / "contract.json").write_text(json.dumps(contract))
     (tmp_path / "status.json").write_text(json.dumps({"event": "complete"}))
     for step in (300, 400):
-        publish_checkpoint(tmp_path, {"contract": contract, "step": step, "best_step": step}, kind="best")
+        publish_tiny_checkpoint(tmp_path, {"contract": contract, "step": step, "best_step": step}, kind="best")
     pointer = (tmp_path / "best.json").read_bytes()
     saved, identity = retained_checkpoint(tmp_path, 300)
     assert saved["step"] == 300
@@ -54,10 +108,10 @@ def test_retained_validation_snapshot_does_not_change_best_pointer(tmp_path):
         retained_checkpoint(tmp_path, 300)
 
 
-def test_retained_snapshot_rejects_another_run_contract(tmp_path):
+def test_retained_snapshot_rejects_another_run_contract(tmp_path, publish_tiny_checkpoint):
     (tmp_path / "contract.json").write_text(json.dumps({"base": "current"}))
     (tmp_path / "status.json").write_text(json.dumps({"event": "complete"}))
-    publish_checkpoint(tmp_path, {"contract": {"base": "other"}, "step": 300, "best_step": 300}, kind="best")
+    publish_tiny_checkpoint(tmp_path, {"contract": {"base": "other"}, "step": 300, "best_step": 300}, kind="best")
     with pytest.raises(ValueError, match="contract or selection mismatch"):
         retained_checkpoint(tmp_path, 300)
 

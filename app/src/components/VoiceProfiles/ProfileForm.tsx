@@ -490,8 +490,8 @@ export function ProfileForm() {
             name: data.name,
             description: data.description,
             language: data.language,
-            default_engine: defaultEngine || undefined,
-            personality: data.personality?.trim() ? data.personality.trim() : undefined,
+            default_engine: defaultEngine,
+            personality: data.personality?.trim() || null,
           },
         });
         connection.assertCurrent();

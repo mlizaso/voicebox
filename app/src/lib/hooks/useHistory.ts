@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api/client';
 import type { HistoryQuery } from '@/lib/api/types';
 import { usePlatform } from '@/platform/PlatformContext';
@@ -7,6 +7,18 @@ export function useHistory(query?: HistoryQuery) {
   return useQuery({
     queryKey: ['history', query],
     queryFn: () => apiClient.listHistory(query),
+  });
+}
+
+export function usePaginatedHistory(limit: number) {
+  return useInfiniteQuery({
+    queryKey: ['history', 'pages', limit],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => apiClient.listHistory({ limit, offset: pageParam }),
+    getNextPageParam: (lastPage, _pages, offset) => {
+      const nextOffset = offset + lastPage.items.length;
+      return lastPage.items.length > 0 && nextOffset < lastPage.total ? nextOffset : undefined;
+    },
   });
 }
 

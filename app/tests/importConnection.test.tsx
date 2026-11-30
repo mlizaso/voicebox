@@ -121,7 +121,7 @@ test.each([
   expect(importAudio).toHaveBeenCalledTimes(1);
 });
 
-async function mountProfile(sampleFile: File) {
+function mockProfilePortals() {
   // Keep the real form/provider and submission path, replacing only its portal.
   spyOn(dialog, 'DialogContent').mockImplementation((({ children }) => (
     <>{children}</>
@@ -129,6 +129,10 @@ async function mountProfile(sampleFile: File) {
   spyOn(select, 'SelectContent').mockImplementation(
     ((_props) => null) as typeof select.SelectContent,
   );
+}
+
+async function mountProfile(sampleFile: File) {
+  mockProfilePortals();
   useUIStore.setState({ profileDialogOpen: true, editingProfileId: null, profileFormDraft: null });
   await mount(<ProfileForm />);
   const form = renderer!.root.findByType(Form).props;
@@ -146,6 +150,37 @@ function submitProfile(): Promise<void> {
     persist() {},
   });
 }
+
+test('editing a voice sends explicit clears for its engine preference and personality', async () => {
+  const voice = {
+    id: 'narrator',
+    name: 'Narrator',
+    language: 'es',
+    voice_type: 'cloned',
+    personality: 'Speak softly',
+    default_engine: 'qwen',
+  } as VoiceProfileResponse;
+  mockProfilePortals();
+  spyOn(apiClient, 'getProfile').mockResolvedValue(voice);
+  spyOn(apiClient, 'listProfileSamples').mockResolvedValue([]);
+  const update = spyOn(apiClient, 'updateProfile').mockResolvedValue(voice);
+  useUIStore.setState({ profileDialogOpen: true, editingProfileId: voice.id });
+  await mount(<ProfileForm />);
+  const form = renderer!.root.findByType(Form).props;
+  expect(form.getValues('personality')).toBe('Speak softly');
+  const engine = renderer!.root
+    .findAllByType(select.Select)
+    .find((item) => item.props.value === 'qwen');
+  act(() => {
+    form.setValue('personality', '  ');
+    engine!.props.onValueChange('_none');
+  });
+  await act(submitProfile);
+  expect(update).toHaveBeenCalledWith(
+    voice.id,
+    expect.objectContaining({ default_engine: '', personality: null }),
+  );
+});
 
 test('profile validation cannot create a voice on a connection chosen during decoding', async () => {
   const duration = deferred<number>();

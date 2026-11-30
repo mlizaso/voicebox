@@ -106,31 +106,7 @@ async def get_generation(
         raise HTTPException(status_code=404, detail="Generation not found")
 
     gen, profile_name = result
-    versions, active_version_id = history._get_versions_for_generation(gen.id, db)
-    return models.HistoryResponse(
-        id=gen.id,
-        profile_id=gen.profile_id,
-        profile_name=profile_name,
-        text=gen.text,
-        language=gen.language,
-        audio_path=gen.audio_path,
-        duration=gen.duration,
-        seed=gen.seed,
-        instruct=gen.instruct,
-        engine=gen.engine or "qwen",
-        model_size=gen.model_size,
-        status=gen.status or "completed",
-        error=gen.error,
-        is_favorited=bool(gen.is_favorited),
-        exact_request_sha256=gen.exact_request_sha256,
-        exact_envelope_sha256=gen.exact_envelope_sha256,
-        exact_effects_json=gen.exact_effects_json,
-        exact_voice_snapshot_json=gen.exact_voice_snapshot_json,
-        voice_binding_sha256=gen.voice_binding_sha256,
-        created_at=gen.created_at,
-        versions=versions,
-        active_version_id=active_version_id,
-    )
+    return history.history_response(gen, profile_name, db)
 
 
 @router.post("/history/{generation_id}/favorite")

@@ -787,7 +787,9 @@ def test_retry_keeps_predecessor_referenced_by_a_version(
 
     assert stored_path != "generations/generation.wav"
     assert old_audio_path.read_bytes() == b"shared version audio"
-    assert db.query(GenerationVersion).one().audio_path == "generations/generation.wav"
+    old_version = db.query(GenerationVersion).one()
+    assert old_version.audio_path == "generations/generation.wav"
+    assert old_version.is_default is False
     assert not list(config.get_deletion_journal_dir().glob("*.json"))
     db.close()
 

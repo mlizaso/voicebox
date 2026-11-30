@@ -2,6 +2,7 @@ import { afterEach, expect, mock, test } from 'bun:test';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { StoryTrackEditor } from '../src/components/StoriesTab/StoryTrackEditor';
 import type { StoryItemDetail } from '../src/lib/api/types';
 import { useAudioRecording } from '../src/lib/hooks/useAudioRecording';
 import { useCaptureRecordingSession } from '../src/lib/hooks/useCaptureRecordingSession';
@@ -20,6 +21,7 @@ const originalContext = globalThis.AudioContext;
 const originalFrame = globalThis.requestAnimationFrame;
 const originalCancelFrame = globalThis.cancelAnimationFrame;
 const originalMediaRecorder = globalThis.MediaRecorder;
+const originalResizeObserver = globalThis.ResizeObserver;
 
 afterEach(() => {
   act(() => renderer?.unmount());
@@ -32,8 +34,70 @@ afterEach(() => {
     requestAnimationFrame: originalFrame,
     cancelAnimationFrame: originalCancelFrame,
     MediaRecorder: originalMediaRecorder,
+    ResizeObserver: originalResizeObserver,
   });
   Object.defineProperty(globalThis, 'navigator', { value: originalNavigator, configurable: true });
+});
+
+test('the timeline adopts edited take lengths while paused and preserves an active playback schedule', () => {
+  Object.assign(globalThis, {
+    window: new EventTarget(),
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  });
+  const timeline = Object.assign(new EventTarget(), {
+    scrollLeft: 0,
+    clientWidth: 0,
+    getBoundingClientRect: () => ({ left: 0 }),
+  });
+  function editor(duration: number) {
+    const clip = {
+      id: 'clip',
+      generation_id: 'generation',
+      version_id: `take-${duration}`,
+      duration,
+      start_time_ms: 0,
+      trim_start_ms: 0,
+      trim_end_ms: 0,
+      track: 0,
+      text: 'A take',
+      profile_name: 'Voice',
+    } as StoryItemDetail;
+    return (
+      <QueryClientProvider client={queryClient}>
+        <StoryTrackEditor storyId="story" items={[clip]} />
+      </QueryClientProvider>
+    );
+  }
+  act(() => {
+    renderer = create(editor(2), {
+      createNodeMock: ({ props }) =>
+        props.className === 'overflow-auto relative' ? timeline : null,
+    });
+  });
+  const click = (label: string, event = {}) => {
+    renderer!.root
+      .findAllByType('button')
+      .find((button) => button.props['aria-label'] === label)!
+      .props.onClick(event);
+  };
+  // With no measured viewport, the ruler uses 50 pixels per second after the 64px labels.
+  act(() => click('Seek timeline', { clientX: 114 }));
+  expect(useStoryStore.getState().currentTimeMs).toBe(1000);
+  act(() => renderer!.update(editor(5)));
+  expect(useStoryStore.getState().currentTimeMs).toBe(1000);
+  act(() => click('Seek timeline', { clientX: 239 }));
+  expect(useStoryStore.getState().currentTimeMs).toBe(3500);
+  act(() => click('Play'));
+  act(() => renderer!.update(editor(1)));
+  expect(useStoryStore.getState().playbackItems?.[0].version_id).toBe('take-5');
+  expect(useStoryStore.getState().currentTimeMs).toBe(3500);
+  act(() => click('Pause'));
+  expect(useStoryStore.getState().playbackItems?.[0].version_id).toBe('take-1');
+  expect(useStoryStore.getState().currentTimeMs).toBe(1000);
+  expect(useStoryStore.getState().totalDurationMs).toBe(1000);
 });
 
 test.each([

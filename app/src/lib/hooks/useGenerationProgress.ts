@@ -4,6 +4,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { authenticatedEventSource } from '@/lib/api/authenticatedFetch';
 import { apiClient } from '@/lib/api/client';
 import { useGenerationSettings } from '@/lib/hooks/useSettings';
+import { invalidateStoriesWithGeneration } from '@/lib/hooks/useStories';
 import { useGenerationStore } from '@/stores/generationStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useServerStore } from '@/stores/serverStore';
@@ -124,12 +125,8 @@ export function useGenerationProgress() {
                   });
                 });
             } else {
-              // toast({
-              //   title: 'Generation complete!',
-              //   description: data.duration
-              //     ? `Audio generated (${data.duration.toFixed(2)}s)`
-              //     : 'Audio generated',
-              // });
+              // Regenerating an existing clip publishes a new default take.
+              void invalidateStoriesWithGeneration(queryClient, id);
             }
 
             // Auto-play if enabled and nothing is currently playing.

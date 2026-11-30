@@ -168,7 +168,9 @@ Health reports the runtime and exact TTS revision. Interactive API docs are at
 4. Generate, follow progress in history, and listen to a short sample first.
    Durable requests run through a serial queue.
 5. Download the active audio, export a generation ZIP with metadata, or add the
-   clip to a story. ZIP import/export preserves original audio bytes.
+   clip to a story. Importing the ZIP restores the audio that was active at export.
+   For desktop exports, choose a folder where you can create files. Voicebox
+   replaces the destination only after the download finishes.
 
 Normal requests accept up to **50,000 characters**. Defaults are **800 characters
 per chunk**, **50 ms crossfade**, and normalization enabled. Configurable bounds

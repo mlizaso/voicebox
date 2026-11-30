@@ -38,6 +38,21 @@ def copy_checked(source: Path, destination: Path) -> None:
     temporary.replace(destination)
 
 
+def composition_rows(episodes: dict, original: dict, *, count: int, seed: int, reference_id: str) -> dict:
+    """Select rehearsal clips and exclude passages shared between splits."""
+    selected = rehearsal_rows(original["train"], count, seed, reference_id)
+    chosen = {split: episodes[split] + (selected if split == "train" else original[split]) for split in SPLITS}
+    # The parent trained on the full original split, including clips omitted from rehearsal.
+    owners = {}
+    for split in SPLITS:
+        for row in original[split] + episodes[split]:
+            owners.setdefault(row["text_sha256"], set()).add(split)
+    chosen = {split: [row for row in rows if len(owners[row["text_sha256"]]) == 1] for split, rows in chosen.items()}
+    if reference_id not in {row["id"] for row in chosen["train"]}:
+        raise ValueError("Cross-corpus text leakage excludes the parent reference")
+    return chosen
+
+
 def combine(episodes: Path, original: Path, output: Path, *, count: int, seed: int, reference_id: str) -> None:
     """Copy verified rows/codes and preserve disjoint source groups in a new corpus."""
     if output.resolve() in {episodes.resolve(), original.resolve()}:
@@ -52,15 +67,7 @@ def combine(episodes: Path, original: Path, output: Path, *, count: int, seed: i
             or new_identity["verification"]["model"] != old_identity["verification"]["model"]
         ):
             raise ValueError("Corpus codec and independent verifier identities must match")
-        selected = rehearsal_rows(old_rows["train"], count, seed, reference_id)
-        chosen = {split: new_rows[split] + (selected if split == "train" else old_rows[split]) for split in SPLITS}
-        owner = {}
-        for split, rows in chosen.items():
-            for row in rows:
-                owner.setdefault(row["text_sha256"], set()).add(split)
-        chosen = {split: [row for row in rows if len(owner[row["text_sha256"]]) == 1] for split, rows in chosen.items()}
-        if reference_id not in {row["id"] for row in chosen["train"]}:
-            raise ValueError("Cross-corpus text leakage excludes the parent reference")
+        chosen = composition_rows(new_rows, old_rows, count=count, seed=seed, reference_id=reference_id)
         identity = {
             "episode_corpus": str(episodes.resolve()),
             "episode_identity": new_identity,

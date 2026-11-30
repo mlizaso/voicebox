@@ -1,6 +1,7 @@
 """Bounded, private, disk-backed archive export regressions."""
 
 import asyncio
+import json
 import os
 import stat
 import threading
@@ -150,13 +151,14 @@ async def test_profile_export_is_off_loop_private_disk_backed_and_cleanup(
 async def test_generation_export_deduplicates_shared_version_audio(db, storage_root):
     _add_profile_with_sample(db, storage_root)
     generation = _add_generation(db, storage_root, with_version=True)
+    db.get(GenerationVersion, "version-id").is_default = False
     db.add(
         GenerationVersion(
             id="second-version",
             generation_id=generation.id,
             label="Shared",
-            audio_path="generations/generation.wav",
-            is_default=False,
+            audio_path="data/generations/generation.wav",
+            is_default=True,
             created_at=datetime.utcnow(),
         )
     )
@@ -167,8 +169,44 @@ async def test_generation_export_deduplicates_shared_version_audio(db, storage_r
         with zipfile.ZipFile(archive_export.path) as archive:
             assert len([name for name in archive.namelist() if name.startswith("audio/")]) == 1
             assert archive.read("audio/generation.wav") == b"generation audio"
+            versions = json.loads(archive.read("manifest.json"))["versions"]
+            assert [version["id"] for version in versions if version["is_default"]] == ["second-version"]
     finally:
         archive_export.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current_has_version", [False, True])
+async def test_generation_archive_restores_current_audio_despite_stale_version_flags(
+    db, storage_root, current_has_version
+):
+    _add_profile_with_sample(db, storage_root)
+    generation = _add_generation(db, storage_root, with_version=True)
+    audio_dir = storage_root / "generations"
+    for name, amplitude in [("generation.wav", 0.25), ("retry.wav", 0.5)]:
+        sf.write(audio_dir / name, np.full(24_000, amplitude, dtype=np.float32), 24_000)
+    generation.audio_path = "generations/retry.wav"
+    generation.duration = 4.0  # A duration retained from a previously selected take.
+    if current_has_version:
+        db.add(
+            GenerationVersion(
+                generation_id=generation.id,
+                label="Current",
+                audio_path="data/generations/retry.wav",
+                is_default=False,
+            )
+        )
+    db.commit()
+
+    archive_export = await export_import.export_generation_to_zip(generation.id, db)
+    try:
+        result = await export_import.import_generation_from_zip(archive_export.path, db)
+        with zipfile.ZipFile(archive_export.path) as archive:
+            assert archive.read("audio/generation.wav") == (audio_dir / "generation.wav").read_bytes()
+    finally:
+        archive_export.cleanup()
+    imported = db.get(Generation, result["id"])
+    assert config.resolve_storage_path(imported.audio_path).read_bytes() == (audio_dir / "retry.wav").read_bytes()
 
 
 @pytest.mark.asyncio

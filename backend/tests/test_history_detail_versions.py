@@ -63,6 +63,10 @@ def client(tmp_path):
                 text="Versioned generation",
                 language="en",
                 audio_path="generations/processed.wav",
+                max_chunk_chars=345,
+                crossfade_ms=0,
+                normalize_audio=False,
+                source="personality_speak",
                 status="completed",
             ),
             Generation(
@@ -139,6 +143,17 @@ def test_history_detail_includes_ordered_versions_and_active_id(client):
     ]
     assert body["versions"][1]["source_version_id"] == "version-original"
     assert body["active_version_id"] == "version-processed"
+
+
+def test_history_list_and_detail_preserve_the_same_replay_settings(client):
+    detail = client.get("/history/generation-1").json()
+    listed = next(row for row in client.get("/history").json()["items"] if row["id"] == detail["id"])
+
+    assert detail["max_chunk_chars"] == 345
+    assert detail["crossfade_ms"] == 0
+    assert detail["normalize_audio"] is False
+    assert detail["source"] == "personality_speak"
+    assert detail == listed
 
 
 def test_history_detail_without_versions_keeps_optional_fields_empty(client):

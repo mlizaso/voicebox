@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api/client';
 import type {
   StoryCreate,
+  StoryDetailResponse,
   StoryItemBatchUpdate,
   StoryItemCreate,
   StoryItemMove,
@@ -25,6 +26,17 @@ export function useStory(storyId: string | null) {
     queryKey: ['stories', storyId],
     queryFn: () => apiClient.getStory(storyId!),
     enabled: !!storyId,
+  });
+}
+
+export function invalidateStoriesWithGeneration(queryClient: QueryClient, generationId: string) {
+  return queryClient.invalidateQueries({
+    queryKey: ['stories'],
+    predicate: (query) => {
+      if (query.queryKey.length !== 2) return false;
+      const story = query.state.data as StoryDetailResponse | undefined;
+      return !story || story.items.some((item) => item.generation_id === generationId);
+    },
   });
 }
 

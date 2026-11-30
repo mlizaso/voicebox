@@ -55,7 +55,6 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
 import { authenticatedFetch } from '@/lib/api/authenticatedFetch';
-import { bufferResponseBounded } from '@/lib/api/boundedResponse';
 import { apiClient } from '@/lib/api/client';
 import type {
   CaptureListResponse,
@@ -152,7 +151,7 @@ export function CapturesTab() {
   const [search, setSearch] = useState('');
   const [showRefined, setShowRefined] = useState(true);
   const [launchedPlayAsId, setLaunchedPlayAsId] = useState<string | null>(null);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [captureToDelete, setCaptureToDelete] = useState<string | null>(null);
 
   const audioUrl = usePlayerStore((s) => s.audioUrl);
   const playerAudioId = usePlayerStore((s) => s.audioId);
@@ -252,7 +251,7 @@ export function CapturesTab() {
   const deleteMutation = useMutation({
     mutationFn: async (captureId: string) => apiClient.deleteCapture(captureId),
     onSuccess: () => {
-      setDeleteDialogOpen(false);
+      setCaptureToDelete(null);
       queryClient.invalidateQueries({ queryKey: ['captures'] });
     },
     onError: (err: Error) => {
@@ -362,13 +361,7 @@ export function CapturesTab() {
         async () => {
           const response = await authenticatedFetch(apiClient.getCaptureAudioUrl(selected.id));
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          // Tauri can only write the exact path authorized by its save dialog,
-          // so it cannot create an atomic sibling staging file in JavaScript.
-          // Capture audio is capped at 100 MiB: receive it completely before
-          // the adapter opens/truncates an existing destination.
-          return platform.metadata.isTauri
-            ? bufferResponseBounded(response, CAPTURE_AUDIO_MAX_BYTES)
-            : response;
+          return response;
         },
         CAPTURE_AUDIO_MAX_BYTES,
         [{ name: 'Audio', extensions: ['wav'] }],
@@ -842,7 +835,7 @@ export function CapturesTab() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setDeleteDialogOpen(true)}
+                onClick={() => setCaptureToDelete(selected.id)}
                 disabled={deleteMutation.isPending}
                 className="text-muted-foreground "
               >
@@ -907,7 +900,12 @@ export function CapturesTab() {
         )}
       </div>
 
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+      <AlertDialog
+        open={captureToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setCaptureToDelete(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('captures.deleteDialog.title')}</AlertDialogTitle>
@@ -919,7 +917,7 @@ export function CapturesTab() {
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction asChild>
               <Button
-                onClick={() => selected && deleteMutation.mutate(selected.id)}
+                onClick={() => captureToDelete && deleteMutation.mutate(captureToDelete)}
                 disabled={deleteMutation.isPending}
                 className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >

@@ -155,6 +155,22 @@ async def test_update_profile_to_new_unique_name_succeeds(test_db, mock_profiles
 
 
 @pytest.mark.asyncio
+async def test_profile_edit_preserves_omitted_preferences_and_accepts_explicit_clears(test_db, mock_profiles_dir):
+    profile = await create_profile(
+        VoiceProfileCreate(name="Narrator", personality="Speak softly", default_engine="qwen"), test_db
+    )
+    renamed = await update_profile(profile.id, VoiceProfileCreate(name="Renamed", language="es"), test_db)
+    assert renamed.personality == "Speak softly"
+    assert renamed.default_engine == "qwen"
+
+    cleared = await update_profile(
+        profile.id, VoiceProfileCreate(name="Renamed", language="es", personality=None, default_engine=""), test_db
+    )
+    assert cleared.personality is None
+    assert cleared.default_engine is None
+
+
+@pytest.mark.asyncio
 async def test_case_sensitive_names_allowed(test_db, mock_profiles_dir):
     """Test that profile names are case-sensitive (e.g., 'Test' and 'test' are different)."""
     # Create profile with lowercase name

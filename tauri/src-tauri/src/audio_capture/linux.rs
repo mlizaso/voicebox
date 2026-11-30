@@ -69,37 +69,14 @@ fn find_monitor_source_via_pactl() -> Option<String> {
 /// Select the capture device: prefer an exact match against the monitor
 /// source name reported by `pactl`, then fall back to any device whose name
 /// contains "monitor". A microphone is never a system-audio fallback.
-fn select_capture_device(host: &cpal::Host, monitor_source: Option<&str>) -> Option<cpal::Device> {
-    let devices: Vec<cpal::Device> = host.input_devices().ok()?.collect();
-
-    if let Some(target) = monitor_source {
-        if let Some(pos) = devices
-            .iter()
-            .position(|d| d.name().map(|n| n == target).unwrap_or(false))
-        {
-            eprintln!(
-                "Linux audio capture: Using pactl monitor device: {}",
-                target
-            );
-            return devices.into_iter().nth(pos);
-        }
-    }
-
-    if let Some(pos) = devices.iter().position(|d| {
-        d.name()
-            .map(|n| n.to_lowercase().contains("monitor"))
-            .unwrap_or(false)
-    }) {
-        let name = devices[pos].name().unwrap_or_default();
-        eprintln!(
-            "Linux audio capture: Found monitor device by name: {}",
-            name
-        );
-        return devices.into_iter().nth(pos);
-    }
-
-    eprintln!("Linux audio capture: No system-audio monitor device found");
-    None
+fn select_capture_device() -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let monitor_source = find_monitor_source_via_pactl();
+    let devices = host.input_devices().ok()?.filter_map(|device| {
+        let name = device.name().ok()?;
+        Some((name, device))
+    });
+    super::select_monitor_device(devices, monitor_source.as_deref())
 }
 
 /// Start capturing system audio on Linux using PulseAudio monitor sources.
@@ -137,13 +114,10 @@ pub async fn start_capture(
     let finished = state.finished.clone();
     thread::spawn(move || {
         let _finished = scopeguard::guard(finished, |done| done.store(true, Ordering::Release));
-        let host = cpal::default_host();
-        let monitor_source = find_monitor_source_via_pactl();
-
-        let device = match select_capture_device(&host, monitor_source.as_deref()) {
+        let device = match select_capture_device() {
             Some(d) => d,
             None => {
-                let error_msg = "No audio input device available".to_string();
+                let error_msg = "No system-audio monitor input device available".to_string();
                 eprintln!("{}", error_msg);
                 *error_arc.lock().unwrap() = Some(error_msg);
                 return;
@@ -339,22 +313,7 @@ pub async fn stop_capture(state: &AudioCaptureSession) -> Result<String, String>
 }
 
 pub fn is_supported() -> bool {
-    // Check via pactl first (most reliable on modern Linux)
-    if find_monitor_source_via_pactl().is_some() {
-        return true;
-    }
-    // Fallback: check cpal devices
-    let host = cpal::default_host();
-    if let Ok(devices) = host.input_devices() {
-        for d in devices {
-            if let Ok(name) = d.name() {
-                if name.to_lowercase().contains("monitor") {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    select_capture_device().is_some()
 }
 
 fn samples_to_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Result<Vec<u8>, String> {

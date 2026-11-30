@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import wave
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend import models
-from backend.database import Base, Generation, Story, StoryItem, VoiceProfile
+from backend.database import Base, Generation, GenerationVersion, Story, StoryItem, VoiceProfile
 from backend.services import stories
 
 
@@ -232,6 +233,67 @@ def test_add_item_rejects_unusable_generation_without_committing(
 
     assert response is None
     assert db.query(StoryItem).count() == 0
+
+
+def test_pinned_story_edits_use_the_chosen_recordings_duration(database):
+    db, _factory = database
+    _seed_story(db, duration=2.0)
+    _add_item(db, "clip")
+    audio_dir = stories.config.get_generations_dir()
+    for filename, seconds in [("generation.wav", 2), ("pinned.wav", 5)]:
+        with wave.open(str(audio_dir / filename), "wb") as audio:
+            audio.setparams((1, 2, 8_000, 0, "NONE", ""))
+            audio.writeframes(bytes(16_000 * seconds))
+    (audio_dir / "also-pinned.wav").hardlink_to(audio_dir / "pinned.wav")
+    db.add(GenerationVersion(id="long", generation_id="generation", label="long", audio_path="generations/pinned.wav"))
+    db.add(
+        Generation(
+            id="next",
+            profile_id="profile",
+            text="Next",
+            audio_path="generations/generation.wav",
+            duration=2,
+            status="completed",
+        )
+    )
+    db.commit()
+
+    pin = asyncio.run(
+        stories.set_story_item_version("story", "clip", models.StoryItemVersionUpdate(version_id="long"), db)
+    )
+    assert pin.duration == 5.0
+    assert asyncio.run(stories.get_story("story", db)).items[0].duration == 5.0
+    appended = asyncio.run(stories.add_item_to_story("story", models.StoryItemCreate(generation_id="next"), db))
+    assert appended.start_time_ms == 5_200
+    duplicate = asyncio.run(stories.duplicate_story_item("story", "clip", db))
+    assert duplicate.start_time_ms == 5_200
+    reordered = asyncio.run(stories.reorder_story_items("story", [duplicate.id, "clip", appended.id], db))
+    assert [item.start_time_ms for item in reordered] == [0, 5_200, 10_400]
+
+    trim = models.StoryItemTrim(trim_start_ms=2_100, trim_end_ms=400)
+    assert asyncio.run(stories.trim_story_item("story", "clip", trim, db)) is not None
+    assert (
+        asyncio.run(stories.set_story_item_version("story", "clip", models.StoryItemVersionUpdate(version_id=None), db))
+        is None
+    )
+    assert db.get(StoryItem, "clip").version_id == "long"
+    split = asyncio.run(stories.split_story_item("story", "clip", models.StoryItemSplit(split_time_ms=2_200), db))
+    assert [(item.trim_start_ms, item.trim_end_ms) for item in split] == [(2_100, 700), (4_300, 400)]
+    assert [item.start_time_ms for item in split] == [5_200, 7_400]
+
+
+def test_missing_story_pin_cannot_use_unrelated_default_audio(database):
+    db, _factory = database
+    _seed_story(db)
+    _add_item(db, "clip")
+    db.get(StoryItem, "clip").version_id = "missing"
+    db.commit()
+
+    detail = asyncio.run(stories.get_story("story", db)).items[0]
+    assert detail.version_id == "missing"
+    assert detail.audio_path == ""
+    assert detail.duration == 0
+    assert asyncio.run(stories.duplicate_story_item("story", "clip", db)) is None
 
 
 @pytest.mark.parametrize("failure", [_fail_after_durable_commit, _fail_refresh])

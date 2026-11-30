@@ -1,31 +1,17 @@
+import { invoke, Resource } from '@tauri-apps/api/core';
 import type { FileFilter, PlatformFilesystem } from '@/platform/types';
 import { isLoopbackVoiceboxServerUrl, useServerStore } from '@/stores/serverStore';
 
+const MAX_IPC_CHUNK_BYTES = 1024 * 1024;
+
 export const tauriFilesystem: PlatformFilesystem = {
   async saveFile(filename: string, blob: Blob, filters?: FileFilter[]) {
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const { writeFile } = await import('@tauri-apps/plugin-fs');
-
-    const filePath = await save({
-      defaultPath: filename,
-      filters: filters || [],
-    });
-
-    if (!filePath) return null; // User cancelled the dialog
-
-    const resolvedPath =
-      typeof filePath === 'string' ? filePath : (filePath as { path: string }).path;
-
-    if (!resolvedPath) {
-      throw new Error('Failed to resolve save path from dialog');
-    }
-
-    const arrayBuffer = await blob.arrayBuffer();
-    await writeFile(resolvedPath, new Uint8Array(arrayBuffer));
-    return {
-      displayName: resolvedPath.split(/[\\/]/).pop() || resolvedPath,
-      outcome: 'saved',
-    };
+    return tauriFilesystem.saveResponse(
+      filename,
+      async () => new Response(blob),
+      Math.max(1, blob.size),
+      filters,
+    );
   },
 
   async saveResponse(
@@ -38,51 +24,29 @@ export const tauriFilesystem: PlatformFilesystem = {
       throw new Error('Invalid download size limit');
     }
 
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const filePath = await save({
-      defaultPath: filename,
-      filters: filters || [],
-    });
+    const selected = await invoke<{ rid: number; displayName: string } | null>(
+      'select_export_file',
+      {
+        filename,
+        filters: filters ?? [],
+      },
+    );
+    if (!selected) return null;
 
-    if (!filePath) return null;
-
-    const resolvedPath =
-      typeof filePath === 'string' ? filePath : (filePath as { path: string }).path;
-    if (!resolvedPath) {
-      throw new Error('Failed to resolve save path from dialog');
-    }
-
-    const response = await getResponse();
-    const rawLength = response.headers.get('content-length');
-    const declaredLength = rawLength === null ? null : Number(rawLength);
-    if (
-      declaredLength !== null &&
-      Number.isSafeInteger(declaredLength) &&
-      declaredLength > maxBytes
-    ) {
-      await response.body?.cancel();
-      throw new Error('The exported file exceeds the allowed size');
-    }
-    const body = response.body;
-    if (!body) {
-      throw new Error('The export response did not contain a downloadable body');
-    }
-
-    // The dialog grants filesystem scope to the selected file itself. Stream
-    // directly into that authorized handle; sibling staging paths are denied.
-    const { open } = await import('@tauri-apps/plugin-fs');
-    const output = await open(resolvedPath, {
-      write: true,
-      create: true,
-      truncate: true,
-    }).catch(async (error: unknown) => {
-      await body.cancel();
-      throw error;
-    });
-    const reader = body.getReader();
-    let receivedBytes = 0;
-
+    const output = new Resource(selected.rid);
+    const headers = { 'x-export-rid': String(output.rid) };
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
+      const response = await getResponse();
+      if (!response.body)
+        throw new Error('The export response did not contain a downloadable body');
+      reader = response.body.getReader();
+      const declaredLength = Number(response.headers.get('content-length'));
+      if (Number.isSafeInteger(declaredLength) && declaredLength > maxBytes) {
+        throw new Error('The exported file exceeds the allowed size');
+      }
+
+      let receivedBytes = 0;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -92,23 +56,20 @@ export const tauriFilesystem: PlatformFilesystem = {
           throw new Error('The exported file exceeds the allowed size');
         }
 
-        const written = await output.write(value);
-        if (written !== value.byteLength) {
-          throw new Error('Could not write the complete exported file chunk');
+        for (let offset = 0; offset < value.byteLength; offset += MAX_IPC_CHUNK_BYTES) {
+          const chunk = value.subarray(offset, offset + MAX_IPC_CHUNK_BYTES);
+          await invoke('write_export_chunk', chunk, { headers });
         }
       }
+      await invoke('finish_export_file', { rid: output.rid });
     } catch (error) {
-      await reader.cancel(error).catch(() => undefined);
-      await output.truncate(0).catch(() => undefined);
+      await reader?.cancel(error).catch(() => undefined);
+      await output.close().catch(() => undefined);
       throw error;
     } finally {
-      reader.releaseLock();
-      await output.close();
+      reader?.releaseLock();
     }
-    return {
-      displayName: resolvedPath.split(/[\\/]/).pop() || resolvedPath,
-      outcome: 'saved',
-    };
+    return { displayName: selected.displayName, outcome: 'saved' };
   },
 
   async openPath(path: string) {
@@ -116,7 +77,6 @@ export const tauriFilesystem: PlatformFilesystem = {
     if (!isLoopbackVoiceboxServerUrl(connection.serverUrl)) {
       throw new Error('Remote server directories cannot be opened on this computer');
     }
-    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('open_directory', { path, connectionId: connection.connectionId });
   },
 

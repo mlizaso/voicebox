@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,12 +17,14 @@ from contextlib import contextmanager
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .. import config
 from ..database import (
     Generation as DBGeneration,
     GenerationVersion as DBGenerationVersion,
     StoryItem as DBStoryItem,
 )
 from ..models import EffectConfig, GenerationVersionResponse
+from ..utils.audio_metadata import probe_audio_metadata
 from . import deletion_journal, history as history_service
 
 logger = logging.getLogger(__name__)
@@ -117,7 +120,7 @@ def _version_deletion_transaction(
     history_service._discard_staged_generation_audio(staged_audio)
 
 
-def _version_response(v: DBGenerationVersion) -> GenerationVersionResponse:
+def _version_response(v: DBGenerationVersion, *, is_default: bool | None = None) -> GenerationVersionResponse:
     """Convert a DB version row to a Pydantic response."""
     effects_chain = None
     if v.effects_chain:
@@ -130,7 +133,7 @@ def _version_response(v: DBGenerationVersion) -> GenerationVersionResponse:
         audio_path=v.audio_path,
         effects_chain=effects_chain,
         source_version_id=v.source_version_id,
-        is_default=v.is_default,
+        is_default=v.is_default if is_default is None else is_default,
         created_at=v.created_at,
     )
 
@@ -141,6 +144,7 @@ def _durable_version_write(
     version_id: str,
     expected: dict[str, object],
     expected_generation_audio_path: str | None,
+    expected_duration: float | None,
     require_unique_default: bool,
 ) -> GenerationVersionResponse | None:
     """Return a committed version after an ambiguous commit/refresh failure."""
@@ -152,6 +156,8 @@ def _durable_version_write(
             if expected_generation_audio_path is not None:
                 generation = durable_db.query(DBGeneration).filter_by(id=durable.generation_id).one_or_none()
                 if generation is None or generation.audio_path != expected_generation_audio_path:
+                    return None
+                if expected_duration is not None and generation.duration != expected_duration:
                     return None
             if require_unique_default:
                 competing_default = (
@@ -171,15 +177,78 @@ def _durable_version_write(
         return None
 
 
-def list_versions(generation_id: str, db: Session) -> list[GenerationVersionResponse]:
-    """List all versions for a generation."""
-    versions = (
-        db.query(DBGenerationVersion)
-        .filter_by(generation_id=generation_id)
-        .order_by(DBGenerationVersion.created_at)
+def versions_with_active(
+    generation_id: str, db: Session
+) -> tuple[list[DBGenerationVersion], DBGenerationVersion | None]:
+    """Find the version serving the current audio, including historical storage aliases."""
+    rows = (
+        db.query(DBGenerationVersion, DBGeneration.audio_path)
+        .outerjoin(DBGeneration, DBGeneration.id == DBGenerationVersion.generation_id)
+        .filter(DBGenerationVersion.generation_id == generation_id)
+        .order_by(DBGenerationVersion.created_at, DBGenerationVersion.id)
         .all()
     )
-    return [_version_response(v) for v in versions]
+    if not rows:
+        return [], None
+    versions = [version for version, _ in rows]
+    audio_path = rows[0][1]
+    if not audio_path:
+        return versions, next((version for version in versions if version.is_default), None)
+
+    current_path = config.managed_storage_relative_path(audio_path)
+    first_match = None
+    for version in versions:
+        if version.audio_path != audio_path and (
+            current_path is None or config.managed_storage_relative_path(version.audio_path) != current_path
+        ):
+            continue
+        if version.is_default:
+            return versions, version
+        if first_match is None:
+            first_match = version
+    return versions, first_match
+
+
+def stored_audio_duration(audio_path: str | None) -> float | None:
+    """Probe the stored recording using the same legacy path resolution as playback."""
+    try:
+        path = config.resolve_storage_path(audio_path)
+        if path is None or not path.is_file():
+            return None
+        duration, _, _ = probe_audio_metadata(path)
+    except Exception:
+        logger.debug("Could not read duration for a stored audio version", exc_info=True)
+        return None
+    return duration if math.isfinite(duration) and duration > 0 else None
+
+
+def _retain_unversioned_audio(generation: DBGeneration, next_path: str, db: Session) -> None:
+    """Keep the current playable recording selectable when its parent pointer changes."""
+    # The caller already holds the SQLite writer lock. Read the current path
+    # in that transaction in case another selection preceded this one.
+    db.expire(generation, ["audio_path", "duration"])
+    current = generation.audio_path
+    if not current:
+        return
+    current_file = config.resolve_storage_path(current)
+    if current_file is None or current_file == config.resolve_storage_path(next_path) or not current_file.is_file():
+        return
+    versions, active = versions_with_active(generation.id, db)
+    if active is None:
+        db.add(
+            DBGenerationVersion(
+                generation_id=generation.id,
+                label="previous" if versions else "original",
+                audio_path=current,
+                is_default=False,
+            )
+        )
+
+
+def list_versions(generation_id: str, db: Session) -> list[GenerationVersionResponse]:
+    """List all versions for a generation."""
+    versions, active = versions_with_active(generation_id, db)
+    return [_version_response(version, is_default=version is active) for version in versions]
 
 
 def get_version(version_id: str, db: Session) -> GenerationVersionResponse | None:
@@ -191,19 +260,13 @@ def get_version(version_id: str, db: Session) -> GenerationVersionResponse | Non
 
 
 def get_default_version(generation_id: str, db: Session) -> GenerationVersionResponse | None:
-    """Get the default version for a generation."""
-    v = db.query(DBGenerationVersion).filter_by(generation_id=generation_id, is_default=True).first()
-    if not v:
-        # Fallback: return the first version
-        v = (
-            db.query(DBGenerationVersion)
-            .filter_by(generation_id=generation_id)
-            .order_by(DBGenerationVersion.created_at)
-            .first()
-        )
-    if not v:
-        return None
-    return _version_response(v)
+    """Get the default version if the generation's current audio has one."""
+    versions, active = versions_with_active(generation_id, db)
+    if active is not None:
+        return _version_response(active, is_default=True)
+    if versions and not db.query(DBGeneration.audio_path).filter_by(id=generation_id).scalar():
+        return _version_response(versions[0])
+    return None
 
 
 def create_version(
@@ -233,6 +296,7 @@ def create_version(
     )
     generation = db.query(DBGeneration).filter_by(id=generation_id).first()
     expected_generation_audio_path = audio_path if is_default and generation else None
+    duration = stored_audio_duration(audio_path) if expected_generation_audio_path else None
     expected = {
         "generation_id": generation_id,
         "label": label,
@@ -244,9 +308,12 @@ def create_version(
     try:
         if is_default:
             _clear_defaults(generation_id, db)
-        db.add(version)
         if expected_generation_audio_path is not None:
+            _retain_unversioned_audio(generation, audio_path, db)
             generation.audio_path = audio_path
+            if duration is not None:
+                generation.duration = duration
+        db.add(version)
         db.commit()
         db.refresh(version)
         return _version_response(version)
@@ -261,6 +328,7 @@ def create_version(
                 version_id=version_id,
                 expected=expected,
                 expected_generation_audio_path=expected_generation_audio_path,
+                expected_duration=duration,
                 require_unique_default=is_default,
             )
             if durable is not None:
@@ -276,6 +344,7 @@ def set_default_version(version_id: str, db: Session) -> GenerationVersionRespon
 
     generation = db.query(DBGeneration).filter_by(id=version.generation_id).first()
     expected_generation_audio_path = version.audio_path if generation else None
+    duration = stored_audio_duration(version.audio_path) if generation else None
     expected = {
         "generation_id": version.generation_id,
         "label": version.label,
@@ -286,9 +355,12 @@ def set_default_version(version_id: str, db: Session) -> GenerationVersionRespon
     }
     try:
         _clear_defaults(version.generation_id, db)
-        version.is_default = True
         if generation is not None:
+            _retain_unversioned_audio(generation, version.audio_path, db)
             generation.audio_path = version.audio_path
+            if duration is not None:
+                generation.duration = duration
+        version.is_default = True
         db.commit()
         db.refresh(version)
         return _version_response(version)
@@ -302,6 +374,7 @@ def set_default_version(version_id: str, db: Session) -> GenerationVersionRespon
             version_id=version_id,
             expected=expected,
             expected_generation_audio_path=expected_generation_audio_path,
+            expected_duration=duration,
             require_unique_default=True,
         )
         if durable is not None:
@@ -322,21 +395,15 @@ def delete_version(version_id: str, db: Session) -> bool:
     if db.query(DBGenerationVersion.id).filter(DBGenerationVersion.source_version_id == version_id).first() is not None:
         raise VersionInUseError("This version is the source of another version; delete the derived version first")
 
-    remaining = (
-        db.query(DBGenerationVersion)
-        .filter(
-            DBGenerationVersion.generation_id == version.generation_id,
-            DBGenerationVersion.id != version.id,
-        )
-        .order_by(DBGenerationVersion.created_at, DBGenerationVersion.id)
-        .all()
-    )
+    versions, active = versions_with_active(version.generation_id, db)
+    remaining = [candidate for candidate in versions if candidate.id != version.id]
     if not remaining:
         return False
 
-    was_default = version.is_default
+    was_default = version is active
     gen_id = version.generation_id
     generation = db.query(DBGeneration).filter_by(id=gen_id).first()
+    promoted_duration = stored_audio_duration(remaining[0].audio_path) if was_default and generation else None
 
     # Historical rows can use different storage aliases for the same file. Keep
     # it while any surviving version or generation still owns its canonical path.
@@ -358,6 +425,8 @@ def delete_version(version_id: str, db: Session) -> bool:
                 candidate.is_default = candidate.id == first.id
             if generation:
                 generation.audio_path = first.audio_path
+                if promoted_duration is not None:
+                    generation.duration = promoted_duration
 
     return True
 

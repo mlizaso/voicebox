@@ -2,7 +2,7 @@
 
 import pytest
 
-from .combine import copy_checked, rehearsal_rows
+from .combine import composition_rows, copy_checked, rehearsal_rows
 
 
 def test_rehearsal_is_deterministic_balanced_and_retains_parent_reference():
@@ -30,3 +30,18 @@ def test_copy_is_repeatable_but_never_overwrites_changed_audio(tmp_path):
         copy_checked(original, destination)
     assert destination.read_bytes() == b"different"
     assert original.read_bytes() == b"immutable audio"
+
+
+@pytest.mark.parametrize("split", ["validation", "test"])
+def test_held_out_episodes_exclude_parent_training_text_even_when_not_rehearsed(split):
+    reference = {"id": "reference", "chapter": 4, "split": "train", "text_sha256": "reference-text"}
+    unrehearsed = {**reference, "id": "other", "text_sha256": "parent-only-text"}
+    original = {"train": [reference, unrehearsed], "validation": [], "test": []}
+    repeated = {"id": "repeat", "split": split, "text_sha256": "parent-only-text"}
+    novel = {"id": "novel", "split": split, "text_sha256": "new-text"}
+    episodes = {"train": [], "validation": [], "test": []}
+    episodes[split] = [repeated, novel]
+
+    chosen = composition_rows(episodes, original, count=1, seed=42, reference_id="reference")
+    assert chosen["train"] == [reference]
+    assert chosen[split] == [novel]

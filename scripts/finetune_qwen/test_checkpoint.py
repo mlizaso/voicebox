@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -19,23 +20,31 @@ def test_resume_identity_covers_data_and_checkpoint_code(monkeypatch):
     assert train.runtime_identity() != original
 
 
-def test_interrupted_pointer_commit_keeps_previous_optimizer_checkpoint(tmp_path, monkeypatch):
+def test_low_disk_space_preserves_the_last_checkpoint(tmp_path, monkeypatch, publish_tiny_checkpoint):
+    publish_tiny_checkpoint(tmp_path, {"step": 4})
+    monkeypatch.setattr(checkpoint.shutil, "disk_usage", lambda _path: SimpleNamespace(free=8 * 2**30 - 1))
+    with pytest.raises(OSError, match="Less than 8 GiB free"):
+        checkpoint.publish_checkpoint(tmp_path, {"step": 5})
+    assert checkpoint.read_checkpoint(tmp_path)["step"] == 4
+
+
+def test_interrupted_pointer_commit_keeps_previous_optimizer_checkpoint(tmp_path, monkeypatch, publish_tiny_checkpoint):
     original = {"step": 4, "momentum": torch.arange(8, dtype=torch.float32)}
-    checkpoint.publish_checkpoint(tmp_path, original)
+    publish_tiny_checkpoint(tmp_path, original)
 
     def interrupt(_path, _value):
         raise OSError("interrupted before pointer commit")
 
     monkeypatch.setattr(checkpoint, "durable_json", interrupt)
     with pytest.raises(OSError, match="interrupted"):
-        checkpoint.publish_checkpoint(tmp_path, {"step": 5, "momentum": torch.ones(8)})
+        publish_tiny_checkpoint(tmp_path, {"step": 5, "momentum": torch.ones(8)})
     saved = checkpoint.read_checkpoint(tmp_path)
     assert saved["step"] == 4
     torch.testing.assert_close(saved["momentum"], original["momentum"])
 
 
-def test_checkpoint_corruption_is_rejected_before_deserialization(tmp_path, monkeypatch):
-    path = checkpoint.publish_checkpoint(tmp_path, {"step": 1})
+def test_checkpoint_corruption_is_rejected_before_deserialization(tmp_path, monkeypatch, publish_tiny_checkpoint):
+    path = publish_tiny_checkpoint(tmp_path, {"step": 1})
     path.write_bytes(b"truncated checkpoint")
 
     def unexpected_load(*_args, **_kwargs):
@@ -46,17 +55,17 @@ def test_checkpoint_corruption_is_rejected_before_deserialization(tmp_path, monk
         checkpoint.read_checkpoint(tmp_path)
 
 
-def test_best_adapter_checkpoint_does_not_replace_resume(tmp_path):
-    checkpoint.publish_checkpoint(tmp_path, {"step": 7})
-    checkpoint.publish_checkpoint(tmp_path, {"step": 3}, kind="best")
-    checkpoint.publish_checkpoint(tmp_path, {"step": 8})
+def test_best_adapter_checkpoint_does_not_replace_resume(tmp_path, publish_tiny_checkpoint):
+    publish_tiny_checkpoint(tmp_path, {"step": 7})
+    publish_tiny_checkpoint(tmp_path, {"step": 3}, kind="best")
+    publish_tiny_checkpoint(tmp_path, {"step": 8})
     assert checkpoint.read_checkpoint(tmp_path)["step"] == 8
     assert checkpoint.read_checkpoint(tmp_path, kind="best")["step"] == 3
     pointer = json.loads((tmp_path / "resume.json").read_text())
     assert pointer["slot"] == 1
 
 
-def test_optimizer_resume_matches_an_uninterrupted_update(tmp_path):
+def test_optimizer_resume_matches_an_uninterrupted_update(tmp_path, publish_tiny_checkpoint):
     def make_model():
         torch.manual_seed(42)
         model = nn.Module()
@@ -73,7 +82,7 @@ def test_optimizer_resume_matches_an_uninterrupted_update(tmp_path):
 
     model, optimizer = make_model()
     update(model, optimizer)
-    checkpoint.publish_checkpoint(
+    publish_tiny_checkpoint(
         tmp_path,
         {"step": 1, "adapters": checkpoint.adapter_state(model), "optimizer": optimizer.state_dict()},
     )
@@ -121,7 +130,7 @@ def test_validation_balances_sources_with_identical_chapter_numbers():
 
 
 @pytest.fixture
-def completed_parent(tmp_path):
+def completed_parent(tmp_path, publish_tiny_checkpoint):
     contract = {
         "base": {"weights": "base-hash"},
         "rank": 2,
@@ -140,7 +149,7 @@ def completed_parent(tmp_path):
     (tmp_path / ".training.lock").touch()
     (tmp_path / "contract.json").write_text(json.dumps(contract))
     (tmp_path / "status.json").write_text(json.dumps({"event": "complete"}))
-    checkpoint.publish_checkpoint(tmp_path, saved, kind="best")
+    publish_tiny_checkpoint(tmp_path, saved, kind="best")
     reference = {"id": "ch04_00077", "sha256": "reference-hash", "split": "train"}
     return tmp_path, contract, reference
 

@@ -1,8 +1,12 @@
 """Version creation/default selection is transaction and acknowledgement atomic."""
 
+import wave
+
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from backend import config
 from backend.database import Base, Generation, GenerationVersion, VoiceProfile
 from backend.services import versions
 
@@ -153,4 +157,66 @@ def test_set_default_accepts_commit_then_refresh_failure(monkeypatch, tmp_path):
     defaults = fresh.query(GenerationVersion).filter_by(generation_id="generation", is_default=True).all()
     assert [version.id for version in defaults] == ["new"]
     fresh.close()
+    db.close()
+
+
+@pytest.mark.parametrize("create_default", [False, True])
+def test_switching_default_preserves_and_can_reselect_an_unversioned_take(tmp_path, monkeypatch, create_default):
+    db = _database(tmp_path)
+    monkeypatch.setattr(config, "_data_dir", tmp_path)
+    generations = config.get_generations_dir()
+    for filename, seconds in [("old.wav", 1), ("effect.wav", 2), ("retry.wav", 3)]:
+        with wave.open(str(generations / filename), "wb") as recording:
+            recording.setparams((1, 2, 8_000, 0, "NONE", ""))
+            recording.writeframes(bytes(16_000 * seconds))
+    retry_bytes = (generations / "retry.wav").read_bytes()
+    generation = db.get(Generation, "generation")
+    generation.audio_path = "generations/retry.wav"
+    generation.duration = 3.0
+    db.commit()
+
+    if create_default:
+        selected = versions.create_version("generation", "processed", "generations/effect.wav", db, is_default=True)
+    else:
+        selected = versions.set_default_version("old", db)
+
+    assert generation.audio_path == selected.audio_path
+    assert generation.duration == (2.0 if create_default else 1.0)
+    saved = db.query(GenerationVersion).filter_by(audio_path="generations/retry.wav").one()
+    assert saved.is_default is False
+    assert versions.set_default_version(saved.id, db).is_default
+    assert generation.audio_path == "generations/retry.wav"
+    assert generation.duration == 3.0
+    assert (generations / "retry.wav").read_bytes() == retry_bytes
+    db.close()
+
+
+@pytest.mark.parametrize("marked_default", [False, True])
+def test_legacy_version_selection_without_a_generation_audio_path(tmp_path, marked_default):
+    db = _database(tmp_path)
+    db.get(Generation, "generation").audio_path = None
+    db.get(GenerationVersion, "old").is_default = marked_default
+    db.commit()
+
+    assert versions.get_default_version("generation", db).id == "old"
+    assert versions.list_versions("generation", db)[0].is_default is marked_default
+    db.close()
+
+
+def test_default_selection_reloads_a_stale_parent_under_the_writer_lock(tmp_path, monkeypatch):
+    db = _database(tmp_path)
+    monkeypatch.setattr(config, "_data_dir", tmp_path)
+    media = config.get_generations_dir() / "retry.wav"
+    media.write_bytes(b"retry")
+    stale = db.get(Generation, "generation")
+    assert stale.audio_path == "generations/old.wav"
+    with sessionmaker(bind=db.get_bind())() as other:
+        other.get(Generation, "generation").audio_path = "generations/retry.wav"
+        other.commit()
+
+    versions.set_default_version("old", db)
+
+    with sessionmaker(bind=db.get_bind())() as other:
+        assert other.get(Generation, "generation").audio_path == "generations/old.wav"
+        assert other.query(GenerationVersion).filter_by(audio_path="generations/retry.wav").count() == 1
     db.close()

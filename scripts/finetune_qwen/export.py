@@ -1,6 +1,7 @@
 """Merge the selected adapters into a standalone BF16 Qwen CustomVoice model."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -90,6 +91,9 @@ def export(base: Path, run: Path, output: Path, *, speaker_name: str = "fabian",
         or saved["best_loss"] >= saved["baseline"]["loss"]
     ):
         raise ValueError("The selected checkpoint did not improve held-out validation loss")
+    contract_bytes = (run / "contract.json").read_bytes()
+    if json.loads(contract_bytes) != contract:
+        raise ValueError("The selected checkpoint does not match the training run contract")
     if shutil.disk_usage(output.parent).free < 12 * 2**30:
         raise OSError("Less than 12 GiB free; cannot safely export the model")
     torch.set_num_threads(4)
@@ -127,7 +131,7 @@ def export(base: Path, run: Path, output: Path, *, speaker_name: str = "fabian",
         "step": saved["step"],
         "validation_loss": saved["best_loss"],
         "baseline_loss": saved["baseline"]["loss"],
-        "contract_sha256": sha256(run / "contract.json"),
+        "contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
         "files": files,
     }
     if selection is not None:

@@ -133,15 +133,14 @@ export const useStoryStore = create<StoryPlaybackState>((set, get) => ({
 
   setActiveStory: (storyId, items, totalDurationMs) => {
     const currentState = get();
-    // Only update if switching to a different story
-    if (currentState.playbackStoryId !== storyId) {
-      set({
-        playbackStoryId: storyId,
-        playbackItems: items,
-        totalDurationMs,
-        currentTimeMs: 0,
-        isPlaying: false,
-      });
-    }
+    const sameStory = currentState.playbackStoryId === storyId;
+    if (sameStory && currentState.isPlaying) return;
+    set({
+      playbackStoryId: storyId,
+      playbackItems: items,
+      totalDurationMs,
+      currentTimeMs: sameStory ? Math.min(currentState.currentTimeMs, totalDurationMs) : 0,
+      isPlaying: false,
+    });
   },
 }));
