@@ -21,6 +21,14 @@ export function useAudioRecording({
   const startTimeRef = useRef<number | null>(null);
   const sessionRef = useRef<{ cancelled: boolean } | null>(null);
 
+  const finishRecording = useCallback(() => {
+    setIsRecording(false);
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
   const startingRef = useRef(false);
   const startRecording = useCallback(
     async (onComplete = onRecordingComplete) => {
@@ -116,6 +124,10 @@ export function useAudioRecording({
           // Don't fire completion callback if the recording was cancelled
           if (wasCancelled) return;
 
+          // The browser can stop when the input ends. A queued stop from an
+          // older recorder must leave the current recording and timer alone.
+          if (mediaRecorderRef.current === mediaRecorder) finishRecording();
+
           // Convert to WAV format to avoid needing ffmpeg on backend
           try {
             const wavBlob = await convertToWav(webmBlob);
@@ -153,11 +165,7 @@ export function useAudioRecording({
             if (maxDurationSeconds !== undefined && elapsed >= maxDurationSeconds) {
               if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
                 mediaRecorderRef.current.stop();
-                setIsRecording(false);
-                if (timerRef.current !== null) {
-                  clearInterval(timerRef.current);
-                  timerRef.current = null;
-                }
+                finishRecording();
               }
             }
           }
@@ -177,21 +185,16 @@ export function useAudioRecording({
         startingRef.current = false;
       }
     },
-    [maxDurationSeconds, onRecordingComplete, platform.metadata.isTauri],
+    [finishRecording, maxDurationSeconds, onRecordingComplete, platform.metadata.isTauri],
   );
 
   const stopRecording = useCallback(() => {
     if (startingRef.current && sessionRef.current) sessionRef.current.cancelled = true;
     if (mediaRecorderRef.current?.state === 'recording') {
       mediaRecorderRef.current.stop();
-      setIsRecording(false);
-
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+      finishRecording();
     }
-  }, []);
+  }, [finishRecording]);
 
   const cancelRecording = useCallback(() => {
     if (sessionRef.current) sessionRef.current.cancelled = true;

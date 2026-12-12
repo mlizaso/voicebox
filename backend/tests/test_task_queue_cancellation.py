@@ -437,11 +437,16 @@ async def test_worker_cancellation_terminates_and_does_not_touch_replacement_que
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup_fails", [False, True], ids=["returns", "raises"])
+@pytest.mark.parametrize("with_backlog", [False, True], ids=["empty", "queued"])
 async def test_shutdown_terminates_worker_when_generation_suppresses_cancellation(
     monkeypatch,
+    cleanup_fails,
+    with_backlog,
 ):
     child_started = asyncio.Event()
     child_suppressed_cancellation = asyncio.Event()
+    queued_started = asyncio.Event()
 
     async def force_fail(_generation_id, _error):
         return None
@@ -453,13 +458,19 @@ async def test_shutdown_terminates_worker_when_generation_suppresses_cancellatio
         except asyncio.CancelledError:
             child_suppressed_cancellation.set()
             # Generation services suppress cancellation after draining their
-            # executor work and recording a terminal status.
-            return
+            # executor work, but recording a terminal status can itself fail.
+            if cleanup_fails:
+                raise RuntimeError("Could not record terminal status") from None
+
+    async def queued_child():
+        queued_started.set()
 
     monkeypatch.setattr(task_queue, "_force_fail_if_active", force_fail)
     task_queue.init_queue(force=True)
     task_queue.enqueue_generation("generation", cancellation_draining_child())
     await asyncio.wait_for(child_started.wait(), timeout=1)
+    if with_backlog:
+        task_queue.enqueue_generation("queued", queued_child())
 
     worker = task_queue._generation_worker_task
     shutdown = asyncio.create_task(task_queue.shutdown_background_tasks())
@@ -468,7 +479,9 @@ async def test_shutdown_terminates_worker_when_generation_suppresses_cancellatio
 
     assert worker.done()
     assert worker.cancelled()
+    assert not queued_started.is_set()
     assert not task_queue.generation_job_is_active("generation")
+    assert not task_queue.generation_job_is_active("queued")
 
 
 @pytest.mark.asyncio

@@ -177,16 +177,13 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
       // Track this generation for SSE status updates
       addPendingGeneration(result.id);
 
-      // Reset form immediately — user can start typing again
-      form.reset({
-        text: '',
-        language: data.language,
-        seed: undefined,
-        modelSize: data.modelSize,
-        instruct: '',
-        engine: data.engine,
-        personality: data.personality,
-      });
+      // The user can edit the next draft during preflight or submission.
+      form.reset((current) => ({
+        ...current,
+        text: current.text === data.text ? '' : current.text,
+        seed: current.seed === data.seed ? undefined : current.seed,
+        instruct: current.instruct === data.instruct ? '' : current.instruct,
+      }));
       options.onSuccess?.(result.id);
     } catch (error) {
       toast({
@@ -203,6 +200,6 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
   return {
     form,
     handleSubmit,
-    isPending: generation.isPending,
+    isPending: form.formState.isSubmitting || generation.isPending,
   };
 }

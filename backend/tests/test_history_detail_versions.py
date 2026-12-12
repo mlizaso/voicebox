@@ -121,6 +121,21 @@ def client(tmp_path):
         yield test_client
 
 
+@pytest.mark.parametrize(("field", "value"), [("limit", 0), ("limit", 101), ("offset", -1)])
+def test_history_rejects_invalid_pagination_as_a_query_error(client, field, value):
+    response = client.get("/history", params={field: value})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", field]
+
+
+def test_history_offset_beyond_sqlite_integer_range_returns_empty_filtered_page(client):
+    response = client.get("/history", params={"search": "Unversioned", "offset": 2**63})
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 1}
+
+
 def test_history_detail_includes_ordered_versions_and_active_id(client):
     response = client.get("/history/generation-1")
 

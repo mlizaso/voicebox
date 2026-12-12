@@ -245,6 +245,29 @@ def test_delete_generation_preserves_canonically_shared_audio(
     db.close()
 
 
+def test_delete_generation_respects_the_same_sample_owner_as_recovery(tmp_path, monkeypatch):
+    data_dir, db = _database(tmp_path, monkeypatch)
+    audio = data_dir / "generations" / "shared.wav"
+    audio.write_bytes(b"shared sample")
+    _add_generation(db, "first", "generations/shared.wav")
+    sample = ProfileSample(
+        profile_id="profile",
+        audio_path="data/generations/shared.wav",
+        reference_text="Still used by a voice",
+    )
+    db.add(sample)
+    db.commit()
+    assert config.resolve_storage_path(sample.audio_path) == audio
+
+    assert asyncio.run(history.delete_generation("first", db)) is True
+
+    assert db.query(Generation).count() == 0
+    assert deletion_journal.database_owns_managed_path("generations/shared.wav", db)
+    assert audio.read_bytes() == b"shared sample"
+    assert not list(config.get_deletion_journal_dir().glob("*.json"))
+    db.close()
+
+
 def test_delete_generation_preserves_audio_owned_by_absolute_legacy_alias(
     tmp_path,
     monkeypatch,

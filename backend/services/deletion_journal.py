@@ -14,6 +14,7 @@ import os
 import shutil
 import stat
 import uuid
+from collections.abc import Iterator, Set
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -494,40 +495,37 @@ def entry_matches_intent(intent: DeletionIntent, entry_stat: os.stat_result) -> 
     )
 
 
-def _canonical_managed_path(stored_path: str | None) -> Path | None:
-    return config.managed_storage_relative_path(stored_path)
-
-
-def _database_file_paths(db: Session):
-    """Yield every DB-owned managed-file reference, including legacy aliases."""
-    queries = (
-        db.query(DBGeneration.audio_path).all(),
-        db.query(DBGenerationVersion.audio_path).all(),
-        db.query(DBProfileSample.audio_path).all(),
-        db.query(DBVoiceProfile.avatar_path).all(),
-        db.query(DBCapture.audio_path).all(),
-    )
-    for rows in queries:
-        for (stored_path,) in rows:
-            if stored_path:
-                yield stored_path
+def managed_file_references(
+    db: Session,
+    *,
+    changing_generation_ids: Set[str] = frozenset(),
+    deleting_version_ids: Set[str] = frozenset(),
+) -> Iterator[Path]:
+    """Yield canonical DB-owned paths, excluding only references being retired."""
+    for model, column, excluded in (
+        (DBGeneration, DBGeneration.audio_path, changing_generation_ids),
+        (DBGenerationVersion, DBGenerationVersion.audio_path, deleting_version_ids),
+        (DBProfileSample, DBProfileSample.audio_path, ()),
+        (DBVoiceProfile, DBVoiceProfile.avatar_path, ()),
+        (DBCapture, DBCapture.audio_path, ()),
+    ):
+        for owner_id, stored_path in db.query(model.id, column):
+            if owner_id not in excluded and stored_path:
+                relative = config.managed_storage_relative_path(stored_path)
+                if relative is not None:
+                    yield relative
 
 
 def database_owns_managed_path(relative: str | Path, db: Session) -> bool:
     """Return whether any live database row references one canonical file."""
     expected = _validate_relative_path(relative)
-    return any(_canonical_managed_path(stored_path) == expected for stored_path in _database_file_paths(db))
+    return expected in managed_file_references(db)
 
 
 def database_owns_below(relative: str | Path, db: Session) -> bool:
     """Return whether a live file reference is nested below one managed dir."""
     prefix = _validate_relative_path(relative)
-    return any(
-        (canonical := _canonical_managed_path(stored_path)) is not None
-        and canonical != prefix
-        and prefix in canonical.parents
-        for stored_path in _database_file_paths(db)
-    )
+    return any(prefix in path.parents for path in managed_file_references(db))
 
 
 def _database_owns(intent: DeletionIntent, db: Session) -> bool:

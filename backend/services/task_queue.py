@@ -88,6 +88,11 @@ async def _generation_worker(
 ):
     """Worker that processes generation tasks one at a time."""
     while True:
+        # A child can absorb cancellation while draining inference, then
+        # return or raise during cleanup. In either case a cancelled worker
+        # must stop before waiting for or starting another job.
+        if asyncio.current_task().cancelling():
+            raise asyncio.CancelledError
         job = await queue.get()
         try:
             if any(generation_id in cancelled_generation_ids for generation_id in job.generation_ids):
@@ -105,13 +110,6 @@ async def _generation_worker(
                 queued_generation_ids.discard(generation_id)
             try:
                 await task
-                # A generation coroutine may deliberately drain blocking work
-                # and suppress CancelledError after writing its terminal state.
-                # If the worker itself was cancelled, that normal-looking
-                # return must still terminate the worker instead of looping
-                # back to queue.get() and hanging application shutdown.
-                if asyncio.current_task().cancelling():
-                    raise asyncio.CancelledError
             except asyncio.CancelledError:
                 # Cancellation of the worker itself propagates to the awaited
                 # child. It must terminate this worker, rather than being

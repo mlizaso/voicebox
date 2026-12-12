@@ -258,6 +258,22 @@ export function FloatingGenerateBox({
     await handleSubmit(data, selectedProfileId);
   }
 
+  function onCompose() {
+    const draft = form.getValues('text');
+    composeMutation.mutate(undefined, {
+      onSuccess: (result) => {
+        if (
+          form.getValues('text') !== draft ||
+          useUIStore.getState().selectedProfileId !== selectedProfileId
+        ) {
+          return;
+        }
+        form.setValue('text', result.text, { shouldDirty: true });
+        setIsExpanded(true);
+      },
+    });
+  }
+
   return (
     <motion.div
       ref={containerRef}
@@ -374,11 +390,7 @@ export function FloatingGenerateBox({
                           variant="ghost"
                           size="icon"
                           disabled={composeMutation.isPending || !selectedProfileId}
-                          onClick={async () => {
-                            const result = await composeMutation.mutateAsync();
-                            form.setValue('text', result.text, { shouldDirty: true });
-                            setIsExpanded(true);
-                          }}
+                          onClick={onCompose}
                           className="h-10 w-10 rounded-full bg-card border border-border hover:bg-background/50 transition-all duration-200"
                           aria-label={t('generation.compose.ariaLabel')}
                         >

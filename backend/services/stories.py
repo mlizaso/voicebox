@@ -8,6 +8,7 @@ import shutil
 import stat
 import tempfile
 import threading
+import traceback
 import uuid
 from collections.abc import Iterator
 from contextlib import suppress
@@ -20,7 +21,7 @@ import numpy as np
 import soundfile as sf
 import soxr
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from .. import config
 from ..database import (
@@ -140,6 +141,10 @@ def _release_story_export_reservation_locked(directory: Path) -> None:
 
 def _valid_timecode(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= STORY_MAX_TIMELINE_MS
+
+
+def _fits_timeline(start_ms: int, length_ms: int | None) -> bool:
+    return _valid_timecode(start_ms) and length_ms is not None and start_ms + length_ms <= STORY_MAX_TIMELINE_MS
 
 
 def _valid_track(value: object) -> bool:
@@ -706,7 +711,7 @@ async def add_item_to_story(
             # Add 200ms gap after the last item
             start_time_ms = max_end_time_ms + 200
 
-    if not _valid_timecode(start_time_ms):
+    if not _fits_timeline(start_time_ms, _trimmed_duration_ms(generation.duration, 0, 0)):
         return None
 
     # Create item
@@ -768,7 +773,7 @@ async def move_story_item(
     if not generation:
         return None
 
-    if not _valid_timecode(data.start_time_ms) or not _valid_track(data.track):
+    if not _valid_track(data.track) or not _fits_timeline(data.start_time_ms, _item_length_ms(item, generation, db)):
         return None
 
     # Update position and track
@@ -866,7 +871,7 @@ async def trim_story_item(
     # Validate trim values don't exceed duration. Repeat the request-model
     # bounds here because services are also called directly by integrations.
     _, duration = _story_item_audio(generation, item.version_id, db)
-    if _trimmed_duration_ms(duration, data.trim_start_ms, data.trim_end_ms) is None:
+    if not _fits_timeline(item.start_time_ms, _trimmed_duration_ms(duration, data.trim_start_ms, data.trim_end_ms)):
         return None
 
     # Update trim values
@@ -984,7 +989,7 @@ async def split_story_item(
 
     # Create new clip: starts after the split, trimmed from the start
     new_start_time_ms = item.start_time_ms + data.split_time_ms
-    if not _valid_timecode(item.start_time_ms) or not _valid_timecode(new_start_time_ms):
+    if not _fits_timeline(item.start_time_ms, effective_duration_ms):
         return None
     item.trim_end_ms = original_duration_ms - absolute_split_ms
     new_item_id = str(uuid.uuid4())
@@ -1085,7 +1090,7 @@ async def duplicate_story_item(
     if effective_duration_ms is None:
         return None
     new_start_time_ms = original_item.start_time_ms + effective_duration_ms + 200
-    if not _valid_timecode(original_item.start_time_ms) or not _valid_timecode(new_start_time_ms):
+    if not _valid_timecode(original_item.start_time_ms) or not _fits_timeline(new_start_time_ms, effective_duration_ms):
         return None
 
     # Create duplicate item - place it right after the original
@@ -1158,20 +1163,28 @@ async def update_story_item_times(
     if not 1 <= len(data.updates) <= STORY_MAX_ITEMS:
         return False
 
-    # Get all items for this story
-    items = db.query(DBStoryItem).filter_by(story_id=story_id).all()
-    item_map = {item.id: item for item in items}
+    starts = {update.item_id: update.start_time_ms for update in data.updates}
+    if len(starts) != len(data.updates):
+        return False
 
-    if len({update.item_id for update in data.updates}) != len(data.updates):
+    items = (
+        db.query(DBStoryItem, DBGeneration)
+        .join(DBGeneration, DBStoryItem.generation_id == DBGeneration.id)
+        .options(load_only(DBGeneration.id, DBGeneration.audio_path, DBGeneration.duration))
+        .filter(DBStoryItem.story_id == story_id, DBStoryItem.id.in_(starts))
+        .all()
+    )
+    if len(items) != len(starts):
         return False
 
     # Validate the complete request before mutating any row.
-    for update in data.updates:
-        if update.item_id not in item_map or not _valid_timecode(update.start_time_ms):
+    pinned_audio = {}
+    for item, generation in items:
+        if not _fits_timeline(starts[item.id], _item_length_ms(item, generation, db, pinned_audio)):
             return False
 
-    for update in data.updates:
-        item_map[update.item_id].start_time_ms = update.start_time_ms
+    for item, _generation in items:
+        item.start_time_ms = starts[item.id]
 
     # Update story updated_at
     story.updated_at = datetime.utcnow()
@@ -1235,7 +1248,7 @@ async def reorder_story_items(
         duration_ms = _item_length_ms(item, generation, db, pinned_audio)
         if duration_ms is None or duration_ms > STORY_MAX_CLIP_MS:
             return None
-        if current_time_ms + duration_ms > STORY_MAX_TIMELINE_MS:
+        if not _fits_timeline(current_time_ms, duration_ms):
             return None
         positions.append((item_id, current_time_ms))
         current_time_ms += duration_ms + gap_ms
@@ -1287,7 +1300,7 @@ async def set_story_item_version(
         return None
 
     _, duration = _story_item_audio(generation, data.version_id, db)
-    if _trimmed_duration_ms(duration, item.trim_start_ms, item.trim_end_ms) is None:
+    if not _fits_timeline(item.start_time_ms, _trimmed_duration_ms(duration, item.trim_start_ms, item.trim_end_ms)):
         return None
 
     item.version_id = data.version_id
@@ -1620,8 +1633,14 @@ def _render_story_audio_to_path(
                     block = block * gain
                 output.write(block)
             output.flush()
+    except BaseException as exc:
+        # A failed mix or write can retain the timeline in unwound frames.
+        traceback.clear_frames(exc.__traceback__)
+        raise
     finally:
         if timeline is not None:
+            # The last unscaled block keeps the file mapped, preventing unlink on Windows.
+            block = None
             timeline.flush()
             del timeline
         mix_path.unlink(missing_ok=True)

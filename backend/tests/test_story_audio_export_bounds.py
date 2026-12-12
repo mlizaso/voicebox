@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import threading
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -197,20 +198,35 @@ def test_resample_uses_libsoxr_half_up_output_length(story_db):
         exported.cleanup()
 
 
-def test_export_uses_disk_backed_timeline_and_bounded_decode_blocks(story_db, monkeypatch):
+@pytest.mark.parametrize("invalid_audio", [False, True], ids=["success", "decode-error"])
+def test_export_uses_disk_backed_timeline_and_bounded_decode_blocks(story_db, monkeypatch, invalid_audio):
     db, generations_dir = story_db
-    _add_generation(db, generations_dir, "late", np.full(120_000, 0.25, dtype=np.float32))
+    samples = np.full(120_000, 0.25, dtype=np.float32)
+    if invalid_audio:
+        samples[-1] = np.nan
+    _add_generation(db, generations_dir, "late", samples)
     _add_item(db, "late", start_time_ms=60_000)
 
     real_memmap = stories.np.memmap
+    real_unlink = Path.unlink
+    timeline_mapping = None
+    mapped_at_unlink = []
     timeline_shapes: list[tuple[int, ...]] = []
     largest_decode_block = 0
     real_mono_block = stories._mono_block
 
     def tracked_memmap(*args, **kwargs):
+        nonlocal timeline_mapping
         result = real_memmap(*args, **kwargs)
+        timeline_mapping = weakref.ref(result._mmap)
         timeline_shapes.append(result.shape)
         return result
+
+    def tracked_unlink(path, *args, **kwargs):
+        if path.name == "timeline.f32":
+            mapping = timeline_mapping()
+            mapped_at_unlink.append(mapping is not None and not mapping.closed)
+        return real_unlink(path, *args, **kwargs)
 
     def tracked_mono_block(block, channels, generation_id):
         nonlocal largest_decode_block
@@ -218,11 +234,19 @@ def test_export_uses_disk_backed_timeline_and_bounded_decode_blocks(story_db, mo
         return real_mono_block(block, channels, generation_id)
 
     monkeypatch.setattr(stories.np, "memmap", tracked_memmap)
+    monkeypatch.setattr(Path, "unlink", tracked_unlink)
     monkeypatch.setattr(stories, "_mono_block", tracked_mono_block)
+    if invalid_audio:
+        with pytest.raises(stories.StoryAudioExportError, match="non-finite"):
+            asyncio.run(stories.export_story_audio("story", db))
+        assert mapped_at_unlink == [False]
+        return
+
     exported = asyncio.run(stories.export_story_audio("story", db))
     assert exported is not None
     try:
         assert timeline_shapes == [(65 * 24_000,)]
+        assert mapped_at_unlink == [False]
         assert largest_decode_block <= stories.STORY_EXPORT_BLOCK_FRAMES
         assert exported.path.stat().st_size == 44 + 65 * 24_000 * 2
     finally:

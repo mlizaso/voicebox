@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -159,18 +159,7 @@ test.each([
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
-test('a recording cannot upload to a connection selected after it began', async () => {
-  const originalRecorder = globalThis.MediaRecorder;
-  const originalFetch = globalThis.fetch;
-  const originalDateNow = Date.now;
-  let now = 1000;
-  Date.now = () => now;
-  queryClient.clear();
-  useServerStore.setState({
-    connectionId: 'recording-server',
-    serverUrl: 'http://127.0.0.1:17493',
-    remoteApiToken: '',
-  });
+function mockMicrophone() {
   let recorder!: FakeRecorder;
   class FakeRecorder {
     static isTypeSupported() {
@@ -199,6 +188,77 @@ test('a recording cannot upload to a connection selected after it began', async 
   Object.assign(globalThis, {
     window: { setInterval, clearInterval, setTimeout, clearTimeout },
     MediaRecorder: FakeRecorder,
+  });
+  return {
+    getUserMedia,
+    trackStop,
+    get recorder() {
+      return recorder;
+    },
+  };
+}
+
+test('a browser stop ends only the current recording and its timer', async () => {
+  const mic = mockMicrophone();
+  const complete = mock(() => {});
+  Object.assign(globalThis, {
+    AudioContext: class {
+      async close() {}
+      async decodeAudioData() {
+        return { numberOfChannels: 1, length: 1, sampleRate: 16000, getChannelData: () => [0] };
+      }
+    },
+  });
+  let recording!: ReturnType<typeof useAudioRecording>;
+  function Recorder() {
+    recording = useAudioRecording({ onRecordingComplete: complete });
+    return null;
+  }
+  act(() => {
+    renderer = create(
+      <PlatformProvider platform={{ metadata: { isTauri: false } } as Platform}>
+        <Recorder />
+      </PlatformProvider>,
+    );
+  });
+  const cleared = spyOn(globalThis, 'clearInterval');
+  try {
+    await act(async () => recording.startRecording());
+    const first = mic.recorder;
+    act(() => recording.stopRecording());
+    await act(async () => recording.startRecording());
+    // The previous recording's queued stop must not interrupt its replacement.
+    await act(async () => first.onstop?.());
+    expect(recording.isRecording).toBe(true);
+    expect(cleared).toHaveBeenCalledTimes(1);
+
+    // When input ends, the browser inactivates the recorder without a user stop.
+    mic.recorder.state = 'inactive';
+    mic.recorder.ondataavailable?.({ data: new Blob(['synthetic audio']) });
+    await act(async () => mic.recorder.onstop?.());
+    expect(recording.isRecording).toBe(false);
+    expect(recording.audioStream).toBeNull();
+    expect(cleared).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledTimes(2);
+  } finally {
+    cleared.mockRestore();
+  }
+});
+
+test('a recording cannot upload to a connection selected after it began', async () => {
+  const originalRecorder = globalThis.MediaRecorder;
+  const originalFetch = globalThis.fetch;
+  const originalDateNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  queryClient.clear();
+  useServerStore.setState({
+    connectionId: 'recording-server',
+    serverUrl: 'http://127.0.0.1:17493',
+    remoteApiToken: '',
+  });
+  const mic = mockMicrophone();
+  Object.assign(globalThis, {
     AudioContext: class {
       async close() {}
       async decodeAudioData() {
@@ -230,18 +290,18 @@ test('a recording cannot upload to a connection selected after it began', async 
     await act(async () => {
       session.startRecording();
     });
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
     useServerStore.getState().setServerUrl('https://new.example');
     useServerStore.getState().setRemoteApiToken('new-server-token');
     now = 2000;
-    recorder.ondataavailable?.({ data: new Blob(['synthetic audio']) });
+    mic.recorder.ondataavailable?.({ data: new Blob(['synthetic audio']) });
     await act(async () => {
       session.stopRecording();
-      await recorder.onstop?.();
+      await mic.recorder.onstop?.();
     });
     expect(request).not.toHaveBeenCalled();
     expect(session.errorMessage).toContain('Connection changed');
-    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(mic.trackStop).toHaveBeenCalledTimes(1);
   } finally {
     act(() => {
       renderer?.unmount();

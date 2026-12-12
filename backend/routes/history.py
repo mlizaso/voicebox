@@ -21,19 +21,10 @@ GENERATION_ARCHIVE_MAX_BYTES = (
 
 @router.get("/history", response_model=models.HistoryListResponse)
 async def list_history(
-    profile_id: str | None = None,
-    search: str | None = None,
-    limit: int = 50,
-    offset: int = 0,
+    query: models.HistoryQuery = Depends(),
     db: Session = Depends(get_db),
 ):
     """List generation history with optional filters."""
-    query = models.HistoryQuery(
-        profile_id=profile_id,
-        search=search,
-        limit=limit,
-        offset=offset,
-    )
     return await history.list_generations(query, db)
 
 

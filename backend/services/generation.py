@@ -823,7 +823,7 @@ async def _save_retry(
     staged_predecessors: list[history._StagedGenerationAudio] = []
     try:
         if predecessor_path:
-            unreferenced = versions_mod._unreferenced_managed_audio_paths(
+            unreferenced = history.unreferenced_generation_audio_paths(
                 [predecessor_path],
                 db,
                 deleting_version_ids=set(),

@@ -77,7 +77,7 @@ MLX_QWEN_TTS_NUMERICAL_SOURCE_FINGERPRINTS: Mapping[str, str] = MappingProxyType
         # AST fingerprints ignore comments, whitespace, and source locations,
         # while changing whenever executable source structure changes.  CI
         # verifies these embedded values before PyInstaller removes sources.
-        "voicebox-mlx": "485270273324ae5e33136c026acd71025b921a64c1ca7b26e3d02aef77e79673",
+        "voicebox-mlx": "18e38484b1ffb306cc01223a232c38c27b07912791463274a3245e6a7af6275f",
         "mlx-audio-qwen3-tts": "ea2aaa5de132f381a1a817c8d4bd01c7fb00c431f1323606ef1f9b4394700a7e",
     }
 )

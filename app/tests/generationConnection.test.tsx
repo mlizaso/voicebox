@@ -1,12 +1,22 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { QueryClientProvider } from '@tanstack/react-query';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router';
+import { I18nextProvider } from 'react-i18next';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { FloatingGenerateBox } from '../src/components/Generation/FloatingGenerateBox';
 import { apiClient } from '../src/lib/api/client';
 import type { GenerationResponse, ModelStatusListResponse } from '../src/lib/api/types';
 import { useGenerationForm } from '../src/lib/hooks/useGenerationForm';
 import { queryClient } from '../src/lib/queryClient';
 import { useGenerationStore } from '../src/stores/generationStore';
 import { useServerStore } from '../src/stores/serverStore';
+import { useUIStore } from '../src/stores/uiStore';
+import { testI18n } from './testI18n';
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -76,12 +86,12 @@ test('generation preflight cannot send original text to a newly selected connect
   } as GenerationResponse);
   const form = await mountGeneration();
   let pending!: Promise<void>;
-  act(() => {
-    pending = form.generation.handleSubmit(
-      { text: 'private original text', language: 'en', engine: 'qwen' },
-      'original-profile',
-    );
+  await act(async () => {
+    const { form: fields, handleSubmit } = form.generation;
+    fields.setValue('text', 'private original text');
+    pending = fields.handleSubmit((data) => handleSubmit(data, 'original-profile'))();
   });
+  expect(form.generation.isPending).toBe(true);
   await act(async () => connect('generation-replacement'));
   expect(useServerStore.getState().connectionId).toBe('generation-replacement');
   await act(async () => {
@@ -89,8 +99,66 @@ test('generation preflight cannot send original text to a newly selected connect
     await pending;
   });
   expect(generate).not.toHaveBeenCalled();
+  expect(form.generation.isPending).toBe(false);
   expect(form.onSuccess).not.toHaveBeenCalled();
   expect(useGenerationStore.getState().pendingGenerationIds.size).toBe(0);
+});
+
+test.each([
+  'draft',
+  'profile',
+  'unchanged',
+])('Compose only replaces the original draft (%s)', async (change) => {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const { selectedProfileId, selectedEngine } = useUIStore.getState();
+  const response = deferred<{ text: string; model_size: string }>();
+  const compose = spyOn(apiClient, 'composeWithPersonality').mockImplementation(
+    () => response.promise,
+  );
+  const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
+  const profiles = ['first', 'second'].map((id) => ({ id, name: id, personality: 'Friendly' }));
+  queryClient.setQueryData(['profiles'], profiles);
+  for (const profile of profiles) queryClient.setQueryData(['profiles', profile.id], profile);
+  queryClient.setQueryData(['effectPresets'], []);
+  useUIStore.setState({ selectedProfileId: 'first', selectedEngine: 'qwen' });
+  Object.assign(globalThis, {
+    window: Object.assign(new EventTarget(), { setTimeout, clearTimeout }),
+    document: new EventTarget(),
+  });
+  try {
+    await act(async () => {
+      renderer = create(
+        <RouterContextProvider router={router}>
+          <QueryClientProvider client={queryClient}>
+            <I18nextProvider i18n={testI18n}>
+              <FloatingGenerateBox />
+            </I18nextProvider>
+          </QueryClientProvider>
+        </RouterContextProvider>,
+      );
+    });
+    const root = renderer!.root;
+    const text = () => root.findByType('textarea').props;
+    await act(async () => text().onChange('original'));
+    await act(async () => {
+      root.findByProps({ 'aria-label': 'generation.compose.ariaLabel' }).props.onClick();
+    });
+    expect(compose).toHaveBeenCalledWith('first');
+    if (change === 'draft') await act(async () => text().onChange('new draft'));
+    if (change === 'profile') act(() => useUIStore.getState().setSelectedProfileId('second'));
+    await act(async () => {
+      response.resolve({ text: 'composed', model_size: '0.6B' });
+    });
+    expect(text().value).toBe(
+      change === 'unchanged' ? 'composed' : change === 'draft' ? 'new draft' : 'original',
+    );
+  } finally {
+    act(() => renderer?.unmount());
+    renderer = undefined;
+    Object.assign(globalThis, { window: originalWindow, document: originalDocument });
+    useUIStore.setState({ selectedProfileId, selectedEngine });
+  }
 });
 
 test('generation on an unchanged connection retains request settings and tracks completion', async () => {
@@ -98,12 +166,12 @@ test('generation on an unchanged connection retains request settings and tracks 
   const generate = spyOn(apiClient, 'generateSpeech').mockResolvedValue({
     id: 'new-generation',
   } as GenerationResponse);
-  const form = await mountGeneration();
+  const { generation, onSuccess } = await mountGeneration();
+  const { form, handleSubmit } = generation;
   await act(async () => {
-    await form.generation.handleSubmit(
-      { text: 'hello', language: 'en', engine: 'qwen', modelSize: '1.7B' },
-      'profile',
-    );
+    form.setValue('text', 'hello');
+    form.setValue('engine', 'qwen');
+    await form.handleSubmit((data) => handleSubmit(data, 'profile'))();
   });
   expect(generate).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -114,6 +182,39 @@ test('generation on an unchanged connection retains request settings and tracks 
       max_chunk_chars: 800,
     }),
   );
-  expect(form.onSuccess).toHaveBeenCalledWith('new-generation');
+  expect(onSuccess).toHaveBeenCalledWith('new-generation');
+  expect(form.getValues('text')).toBe('');
   expect(useGenerationStore.getState().pendingGenerationIds.has('new-generation')).toBe(true);
+});
+
+test('a delayed generation response preserves edits made to the next draft', async () => {
+  spyOn(apiClient, 'getModelStatus').mockResolvedValue({ models: [] });
+  const response = deferred<GenerationResponse>();
+  const generate = spyOn(apiClient, 'generateSpeech').mockImplementation(() => response.promise);
+  const { generation, onSuccess } = await mountGeneration();
+  const { form, handleSubmit } = generation;
+  let pending!: Promise<void>;
+  await act(async () => {
+    form.setValue('engine', 'qwen_custom_voice');
+    form.setValue('text', 'First draft');
+    form.setValue('instruct', 'Calm');
+    pending = form.handleSubmit((data) => handleSubmit(data, 'profile'))();
+  });
+  expect(generate).toHaveBeenCalledWith(
+    expect.objectContaining({ text: 'First draft', language: 'en', instruct: 'Calm' }),
+  );
+
+  await act(async () => {
+    form.setValue('text', 'Segundo borrador');
+    form.setValue('language', 'es');
+    form.setValue('instruct', 'Alegre');
+    response.resolve({ id: 'first' } as GenerationResponse);
+    await pending;
+  });
+  expect(onSuccess).toHaveBeenCalledWith('first');
+  expect(form.getValues()).toMatchObject({
+    text: 'Segundo borrador',
+    language: 'es',
+    instruct: 'Alegre',
+  });
 });

@@ -46,6 +46,34 @@ def _managed_generation_relative_path(stored_path: str | None) -> Path | None:
     return relative
 
 
+def unreferenced_generation_audio_paths(
+    audio_paths: list[str | None],
+    db: Session,
+    *,
+    deleting_version_ids: set[str],
+    changing_generation_ids: set[str],
+) -> list[str]:
+    """Only stage files that recovery would discard after the pending changes."""
+    candidates: dict[Path, str] = {}
+    for audio_path in audio_paths:
+        if not audio_path:
+            continue
+        canonical = _managed_generation_relative_path(audio_path)
+        if canonical is not None:
+            candidates.setdefault(canonical, audio_path)
+    if not candidates:
+        return []
+    for path in deletion_journal.managed_file_references(
+        db,
+        changing_generation_ids=changing_generation_ids,
+        deleting_version_ids=deleting_version_ids,
+    ):
+        candidates.pop(path, None)
+        if not candidates:
+            break
+    return list(candidates.values())
+
+
 @dataclass(frozen=True)
 class _StagedGenerationAudio:
     original: Path
@@ -145,38 +173,19 @@ def _delete_generation_records(
         exact_checkpoint_candidates.update(
             generation.exact_request_sha256 for generation in generations if generation.exact_request_sha256
         )
-    generation_ids = [generation.id for generation in generations]
+    generation_ids = {generation.id for generation in generations}
     if db.query(DBStoryItem.id).filter(DBStoryItem.generation_id.in_(generation_ids)).first() is not None:
         raise GenerationInUseError(
             "One or more generations are used by a Story; remove them from every Story before deleting them"
         )
     versions = db.query(DBGenerationVersion).filter(DBGenerationVersion.generation_id.in_(generation_ids)).all()
-    deleting_version_ids = {version.id for version in versions}
-    candidates: dict[Path, str] = {}
-    for audio_path in [version.audio_path for version in versions] + [
-        generation.audio_path for generation in generations
-    ]:
-        canonical = _managed_generation_relative_path(audio_path)
-        if canonical is not None:
-            candidates.setdefault(canonical, audio_path)
-
-    referenced: set[Path] = set()
-    for generation_id, audio_path in db.query(DBGeneration.id, DBGeneration.audio_path).all():
-        if generation_id in generation_ids:
-            continue
-        canonical = _managed_generation_relative_path(audio_path)
-        if canonical in candidates:
-            referenced.add(canonical)
-    for version_id, audio_path in db.query(DBGenerationVersion.id, DBGenerationVersion.audio_path).all():
-        if version_id in deleting_version_ids:
-            continue
-        canonical = _managed_generation_relative_path(audio_path)
-        if canonical in candidates:
-            referenced.add(canonical)
-
-    for canonical, audio_path in candidates.items():
-        if canonical in referenced:
-            continue
+    audio_paths = unreferenced_generation_audio_paths(
+        [version.audio_path for version in versions] + [generation.audio_path for generation in generations],
+        db,
+        deleting_version_ids={version.id for version in versions},
+        changing_generation_ids=generation_ids,
+    )
+    for audio_path in audio_paths:
         staged = _stage_managed_generation_audio(audio_path)
         if staged is not None:
             staged_audio.append(staged)
@@ -517,6 +526,8 @@ async def list_generations(
 
     # Get total count before pagination
     total_count = q.count()
+    if query.offset >= total_count:
+        return HistoryListResponse(items=[], total=total_count)
 
     # Apply ordering (newest first)
     q = q.order_by(DBGeneration.created_at.desc())

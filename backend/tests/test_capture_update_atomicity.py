@@ -42,6 +42,12 @@ def capture_db(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def test_capture_offset_beyond_sqlite_integer_range_returns_empty_page(capture_db):
+    _engine, factory = capture_db
+    with factory() as db:
+        assert captures.list_captures(db, offset=2**63) == ([], 1)
+
+
 @pytest.mark.asyncio
 async def test_refine_rejects_stale_transcript_and_waiters_release_db_connections(
     capture_db,

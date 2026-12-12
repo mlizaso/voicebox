@@ -235,6 +235,46 @@ def test_add_item_rejects_unusable_generation_without_committing(
     assert db.query(StoryItem).count() == 0
 
 
+def test_story_bounds_include_the_entire_clip_on_add_and_duplicate(database):
+    db, _factory = database
+    _seed_story(db)
+    (stories.config.get_generations_dir() / "generation.wav").write_bytes(b"audio")
+    latest = models.STORY_MAX_TIMELINE_MS - 10_000
+    request = models.StoryItemCreate(generation_id="generation", start_time_ms=latest + 1)
+    assert asyncio.run(stories.add_item_to_story("story", request, db)) is None
+    # The duplicate follows a 10-second clip and a 200 ms gap, missing the limit by 1 ms.
+    request.start_time_ms = latest - 10_000 - 200 + 1
+    item = asyncio.run(stories.add_item_to_story("story", request, db))
+    assert item is not None
+    assert asyncio.run(stories.duplicate_story_item("story", item.id, db)) is None
+    assert db.query(StoryItem).count() == 1
+
+
+def test_story_bounds_use_the_trimmed_end_and_reject_a_whole_invalid_batch(database):
+    db, factory = database
+    _seed_story(db)
+    _add_item(db, "first")
+    _add_item(db, "last", trim_start_ms=1_000, trim_end_ms=2_000)
+    latest = models.STORY_MAX_TIMELINE_MS - 7_000
+    move = models.StoryItemMove(start_time_ms=latest, track=0)
+    assert asyncio.run(stories.move_story_item("story", "last", move, db)) is not None
+    move.start_time_ms += 1
+    assert asyncio.run(stories.move_story_item("story", "last", move, db)) is None
+    trim = models.StoryItemTrim(trim_start_ms=1_000, trim_end_ms=1_999)
+    assert asyncio.run(stories.trim_story_item("story", "last", trim, db)) is None
+    batch = models.StoryItemBatchUpdate(
+        updates=[
+            models.StoryItemUpdateTime(item_id="first", start_time_ms=20),
+            models.StoryItemUpdateTime(item_id="last", start_time_ms=latest + 1),
+        ]
+    )
+    assert not asyncio.run(stories.update_story_item_times("story", batch, db))
+    with factory() as reader:
+        assert reader.get(StoryItem, "first").start_time_ms == 0
+        last = reader.get(StoryItem, "last")
+        assert (last.start_time_ms, last.trim_end_ms) == (latest, 2_000)
+
+
 def test_pinned_story_edits_use_the_chosen_recordings_duration(database):
     db, _factory = database
     _seed_story(db, duration=2.0)
@@ -258,9 +298,13 @@ def test_pinned_story_edits_use_the_chosen_recordings_duration(database):
     )
     db.commit()
 
-    pin = asyncio.run(
-        stories.set_story_item_version("story", "clip", models.StoryItemVersionUpdate(version_id="long"), db)
-    )
+    move = models.StoryItemMove(start_time_ms=models.STORY_MAX_TIMELINE_MS - 2_000, track=0)
+    assert asyncio.run(stories.move_story_item("story", "clip", move, db)) is not None
+    version = models.StoryItemVersionUpdate(version_id="long")
+    assert asyncio.run(stories.set_story_item_version("story", "clip", version, db)) is None
+    move.start_time_ms = 0
+    assert asyncio.run(stories.move_story_item("story", "clip", move, db)) is not None
+    pin = asyncio.run(stories.set_story_item_version("story", "clip", version, db))
     assert pin.duration == 5.0
     assert asyncio.run(stories.get_story("story", db)).items[0].duration == 5.0
     appended = asyncio.run(stories.add_item_to_story("story", models.StoryItemCreate(generation_id="next"), db))

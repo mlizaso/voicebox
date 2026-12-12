@@ -558,6 +558,8 @@ async def create_capture(
 
 def list_captures(db: Session, limit: int = 50, offset: int = 0) -> tuple[list[CaptureResponse], int]:
     total = db.query(DBCapture).count()
+    if offset >= total:
+        return [], total
     rows = db.query(DBCapture).order_by(DBCapture.created_at.desc()).limit(limit).offset(offset).all()
     return [_to_response(r) for r in rows], total
 

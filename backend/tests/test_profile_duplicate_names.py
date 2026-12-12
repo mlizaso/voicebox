@@ -14,6 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
+from backend.mcp_server.resolve import resolve_profile
 from backend.models import VoiceProfileCreate
 from backend.services.profiles import create_profile, update_profile
 
@@ -28,9 +29,9 @@ def test_db():
     # Create engine and session
     engine = create_engine(f"sqlite:///{db_path}")
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-    db = SessionLocal()
+    db = session_factory()
 
     yield db
 
@@ -60,11 +61,10 @@ async def test_create_profile_duplicate_name_raises_error(test_db, mock_profiles
     # Try to create second profile with same name
     profile_data_2 = VoiceProfileCreate(name="Test Profile", description="Second profile", language="en")
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(ValueError, match="already exists") as exc_info:
         await create_profile(profile_data_2, test_db)
 
     # Verify error message is user-friendly
-    assert "already exists" in str(exc_info.value)
     assert "Test Profile" in str(exc_info.value)
     assert "choose a different name" in str(exc_info.value).lower()
 
@@ -105,11 +105,10 @@ async def test_update_profile_to_duplicate_name_raises_error(test_db, mock_profi
         language="en",
     )
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(ValueError, match="already exists") as exc_info:
         await update_profile(profile_2.id, update_data, test_db)
 
     # Verify error message is user-friendly
-    assert "already exists" in str(exc_info.value)
     assert "Profile A" in str(exc_info.value)
 
 
@@ -185,3 +184,17 @@ async def test_case_sensitive_names_allowed(test_db, mock_profiles_dir):
     assert profile_1.name == "test profile"
     assert profile_2.name == "Test Profile"
     assert profile_1.id != profile_2.id
+
+    for profile in (profile_1, profile_2):
+        assert resolve_profile(profile.name, None, test_db).id == profile.id
+
+
+@pytest.mark.asyncio
+async def test_profile_lookup_prefers_id_then_exact_name_then_case_insensitive_match(test_db, mock_profiles_dir):
+    narrator = await create_profile(VoiceProfileCreate(name="Narrator"), test_db)
+    await create_profile(VoiceProfileCreate(name=narrator.id), test_db)
+    accented = await create_profile(VoiceProfileCreate(name="Élodie"), test_db)
+
+    assert resolve_profile(narrator.id, None, test_db).id == narrator.id
+    assert resolve_profile("nARRATOR", None, test_db).id == narrator.id
+    assert resolve_profile("Élodie", None, test_db).id == accented.id

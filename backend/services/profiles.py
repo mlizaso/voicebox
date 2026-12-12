@@ -1822,12 +1822,15 @@ def get_profile_orm_by_name_or_id(
 ) -> DBVoiceProfile | None:
     """Resolve a profile from a user-supplied string that may be either id or name.
 
-    Id is tried first (fast path, matches UUIDs). Name fallback is
-    case-insensitive so agents can say "Morgan" regardless of casing.
+    IDs take precedence. Profile names are case-sensitive and may differ
+    only in case, so try an exact name before the case-insensitive fallback.
     """
     if not name_or_id:
         return None
     row = db.query(DBVoiceProfile).filter(DBVoiceProfile.id == name_or_id).first()
+    if row is not None:
+        return row
+    row = db.query(DBVoiceProfile).filter_by(name=name_or_id).first()
     if row is not None:
         return row
     return db.query(DBVoiceProfile).filter(func.lower(DBVoiceProfile.name) == name_or_id.lower()).first()

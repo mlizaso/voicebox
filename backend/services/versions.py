@@ -50,42 +50,6 @@ def _stage_version_audio(
     return staged_audio
 
 
-def _unreferenced_managed_audio_paths(
-    audio_paths: list[str],
-    db: Session,
-    *,
-    deleting_version_ids: set[str],
-    changing_generation_ids: set[str],
-) -> list[str]:
-    """Return canonical managed files with no database owner after this transaction."""
-    candidates = {}
-    for audio_path in audio_paths:
-        canonical = history_service._managed_generation_relative_path(audio_path)
-        if canonical is not None:
-            candidates.setdefault(canonical, audio_path)
-    if not candidates:
-        return []
-
-    referenced = set()
-    version_paths = db.query(DBGenerationVersion.id, DBGenerationVersion.audio_path).all()
-    for version_id, audio_path in version_paths:
-        if version_id in deleting_version_ids:
-            continue
-        canonical = history_service._managed_generation_relative_path(audio_path)
-        if canonical in candidates:
-            referenced.add(canonical)
-
-    generation_paths = db.query(DBGeneration.id, DBGeneration.audio_path).all()
-    for generation_id, audio_path in generation_paths:
-        if generation_id in changing_generation_ids:
-            continue
-        canonical = history_service._managed_generation_relative_path(audio_path)
-        if canonical in candidates:
-            referenced.add(canonical)
-
-    return [stored_path for canonical, stored_path in candidates.items() if canonical not in referenced]
-
-
 @contextmanager
 def _version_deletion_transaction(
     db: Session,
@@ -407,7 +371,7 @@ def delete_version(version_id: str, db: Session) -> bool:
 
     # Historical rows can use different storage aliases for the same file. Keep
     # it while any surviving version or generation still owns its canonical path.
-    audio_paths = _unreferenced_managed_audio_paths(
+    audio_paths = history_service.unreferenced_generation_audio_paths(
         [version.audio_path],
         db,
         deleting_version_ids={version.id},
@@ -437,7 +401,7 @@ def delete_versions_for_generation(generation_id: str, db: Session) -> int:
     if not versions:
         return 0
 
-    audio_paths = _unreferenced_managed_audio_paths(
+    audio_paths = history_service.unreferenced_generation_audio_paths(
         [version.audio_path for version in versions],
         db,
         deleting_version_ids={version.id for version in versions},
