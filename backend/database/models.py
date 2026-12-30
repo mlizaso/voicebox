@@ -38,6 +38,7 @@ class VoiceProfile(Base):
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     name = Column(String, unique=True, nullable=False)
+    retired_at = Column(DateTime, nullable=True)
     description = Column(Text)
     language = Column(String, default="en")
     avatar_path = Column(String, nullable=True)

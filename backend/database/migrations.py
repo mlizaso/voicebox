@@ -149,6 +149,8 @@ def _migrate_profiles(engine, inspector, tables: set[str]) -> None:
     if "profiles" not in tables:
         return
     columns = _get_columns(inspector, "profiles")
+    if "retired_at" not in columns:
+        _add_column(engine, "profiles", "retired_at DATETIME", "retired_at")
     if "avatar_path" not in columns:
         _add_column(engine, "profiles", "avatar_path VARCHAR", "avatar_path")
     if "effects_chain" not in columns:

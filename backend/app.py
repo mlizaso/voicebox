@@ -500,6 +500,8 @@ async def _run_startup(application: FastAPI) -> None:
 
     db = next(get_db())
     try:
+        # Startup recovery must see every owner of stored samples and snapshots.
+        db.info["include_retired"] = True
         _recover_managed_storage(db)
         _reconcile_stale_generations(db)
         _prune_abandoned_exact_checkpoints(db)

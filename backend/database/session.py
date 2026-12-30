@@ -3,8 +3,8 @@
 import logging
 import uuid
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import ORMExecuteState, sessionmaker
 
 from .. import config
 from .migrations import run_migrations
@@ -27,6 +27,17 @@ SessionLocal = None
 _db_path = None
 
 
+def _active_profiles(state: ORMExecuteState) -> None:
+    """Hide retired voices from profile lookups, preserving history joins and sample ownership."""
+    if not state.is_select or state.is_column_load or state.is_relationship_load:
+        return
+    if state.bind_mapper is not VoiceProfile.__mapper__ or state.session.info.get("include_retired"):
+        return
+    columns = getattr(state.statement, "column_descriptions", ())
+    if columns and columns[0].get("expr") is VoiceProfile:
+        state.statement = state.statement.where(VoiceProfile.retired_at.is_(None))
+
+
 def init_db() -> None:
     """Initialize the database engine, run migrations, create tables, and seed data."""
     global engine, SessionLocal, _db_path
@@ -40,6 +51,7 @@ def init_db() -> None:
     )
 
     SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    event.listen(SessionLocal, "do_orm_execute", _active_profiles)
 
     run_migrations(engine)
     Base.metadata.create_all(bind=engine)
