@@ -24,6 +24,9 @@ build/
 # Data (will be bind-mounted)
 data/
 backend/data/
+voice-profile/
+.env.local
+session_recovery/private/
 
 # IDE & OS
 .vscode/

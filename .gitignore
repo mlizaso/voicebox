@@ -96,4 +96,5 @@ backend/tests/fixtures/reference_voice.txt
 # Voice profile (private, local-only): moved here from the ebook project.
 # Large binary corpora + generated analysis; never committed.
 /voice-profile/
+/session_recovery/private/
 /.claude/skills/audiobook-narration/

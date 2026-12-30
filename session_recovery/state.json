@@ -1,0 +1,336 @@
+{
+  "project": "github.com/mlizaso/voicebox",
+  "save": 6,
+  "created": "2026-12-30T08:29:13-05:00",
+  "status": "development_paused",
+  "scope": "Local Voicebox audiobook studio and Spanish narration. Project-relative paths. No automatic restart.",
+  "read_first": "session_recovery/RESUME.md",
+  "objective": "Keep exactly Regular, Cinema and Podcast usable. Continue only when requested. Prefer clear Spanish, natural delivery, the same speaker, correct emphasis and source-matched timing. Avoid duplicating the model.",
+  "next_action": "Verify current files. Reproduce one saved Podcast candidate, then continue the missing matched takes without changing the installation.",
+  "experiment_jobs_running": false,
+  "review_worker": "closed",
+  "review_queue": 0,
+  "unresolved_external_actions": [],
+  "backend_at_save": "Existing Mac backend left running. Separate temporary test backend stopped.",
+  "environment": {
+    "os": "macOS arm64",
+    "wizard": "Python 3.13 with Tk",
+    "renderer": "voice-profile/.venv/bin/python",
+    "backend": "backend/venv/bin/python",
+    "training_checkpoint_min_free_gib": 8
+  },
+  "default_at_save": "Regular",
+  "voices": {
+    "Regular": {
+      "registration": "fabian-regular-v2",
+      "pause_scale": 0.5,
+      "algorithm": "phrased-v9"
+    },
+    "Cinema": {
+      "registration": "fabian-cinema",
+      "pause_scale": 0.65,
+      "algorithm": "phrased-v9"
+    },
+    "Podcast": {
+      "registration": "fabian-podcast",
+      "pause_scale": 0.75,
+      "algorithm": "phrased-v9"
+    }
+  },
+  "shared_model": "voice-profile/finetuning/fabian-regular-v2/model",
+  "catalog": {
+    "path": "voice-profile/finetuning/modes/training/verified-diccion.jsonl",
+    "splits": {
+      "train": 1748,
+      "validation": 65
+    },
+    "training_by_source": {
+      "sisifo": 742,
+      "engranajes": 582,
+      "usted": 310,
+      "soi": 114
+    },
+    "awaiting_encoding": 72
+  },
+  "verified": {
+    "wizard": "Three modes available. Regular selected. Advanced to source selection.",
+    "offline_player_states": 48,
+    "decoded_files": {
+      "flac": 43,
+      "m4b": 6
+    },
+    "render": "Two chapters per mode with local review. Cached resume and repair of one damaged chapter per mode reproduced byte-identical WAVs with no repeated generation.",
+    "backend_revision": "qwen3-mlx-audio-0.4.1-bf16-b2-icl-v3-dur-v1-runtime-sha256-c8b599cb23f75b5b2ed55fa6f80c3a1ea6e7e4ff71543366f5654a69ae8eaff8",
+    "samples": {
+      "Regular": {
+        "file": "session_recovery/private/El-faro-Regular.m4b",
+        "seconds": 9.183,
+        "lufs": -18.9,
+        "peak_dbtp": -3.0,
+        "chapter_starts": [0.0, 6.085],
+        "takes": 3,
+        "replaced": 0,
+        "needs_listening": 0
+      },
+      "Cinema": {
+        "file": "session_recovery/private/El-faro-Cinema.m4b",
+        "seconds": 9.463,
+        "lufs": -18.9,
+        "peak_dbtp": -3.0,
+        "chapter_starts": [0.0, 6.256],
+        "takes": 3,
+        "replaced": 0,
+        "needs_listening": 0
+      },
+      "Podcast": {
+        "file": "session_recovery/private/El-faro-Podcast.m4b",
+        "seconds": 9.656,
+        "lufs": -18.9,
+        "peak_dbtp": -3.0,
+        "chapter_starts": [0.0, 6.373],
+        "takes": 3,
+        "replaced": 0,
+        "needs_listening": 0
+      }
+    },
+    "tests": {
+      "voice_suite_passed": 402,
+      "additional_pitch_tests_passed": 8,
+      "historical_493_phrase_fixture": "unavailable, skipped",
+      "training_tests_with_small_checkpoint_fixture": 21,
+      "checkpoint_tests": 11
+    },
+    "adapter_recovery": "Restored the original base temporarily and verified eight merged projections each for the installed adapter and all four Podcast candidates."
+  },
+  "archive": {
+    "path": "session_recovery/private/run-6.zip",
+    "bytes": 85683931,
+    "files_plus_index": 553,
+    "private": true,
+    "include_credentials": false
+  },
+  "completed_sweeps": {
+    "ciclo_total_per_arm": 36,
+    "vozalta_total_per_arm": 48,
+    "blind_wins_against_installed": {
+      "ciclo": {
+        "regular": {
+          "v160": 16,
+          "v320": 20,
+          "v480": 17
+        },
+        "cinema": {
+          "v160": 16,
+          "v320": 15,
+          "v480": 18
+        },
+        "podcast": {
+          "v160": 21,
+          "v320": 20,
+          "v480": 17
+        }
+      },
+      "vozalta": {
+        "regular": {
+          "v320": 23
+        },
+        "podcast": {
+          "v160": 21,
+          "v320": 25
+        }
+      }
+    },
+    "installed_update": false
+  },
+  "podcast": {
+    "completed_updates": 480,
+    "weights": {
+      "sisifo": 11,
+      "engranajes": 4,
+      "soi": 2,
+      "usted": 3
+    },
+    "fixed_validation_rows": 47,
+    "installed_loss": 2.3768419,
+    "frozen_parent_loss": 2.4029301,
+    "dev_loss": {
+      "120": 2.3751831,
+      "240": 2.3745671,
+      "360": 2.3754025,
+      "480": 2.3757131
+    },
+    "comparison_lines": 36,
+    "completed": {
+      "live": 36,
+      "p120": 3,
+      "p240": 1
+    },
+    "remaining": {
+      "p120": 33,
+      "p240": 35,
+      "p480": 36
+    },
+    "promoted": false
+  },
+  "historical_astra_receipts": {
+    "duel": 2832,
+    "review": 9917,
+    "onset": 668
+  },
+  "paid_requests_in_handoff": 0,
+  "pending": {
+    "podcast_candidate_takes": 104,
+    "brio_asr_remaining": 122,
+    "trama_asr_remaining": 26,
+    "hilo_screening_remaining": 42,
+    "whisper_boundaries_remaining": 72,
+    "unvoted_panels": ["audio03", "audio04"],
+    "renderer_patch": "unapplied",
+    "other_diction_runs": ["cinema", "regular"],
+    "final_passages_per_voice": 48,
+    "cross_mode_prompts": 48
+  },
+  "git": [
+    {
+      "path": ".",
+      "remote": "github.com/mlizaso/voicebox",
+      "branch": "main",
+      "head": "1f20b4361a0a26b079cd3ee458fc247097195a23",
+      "staged": 0,
+      "modified": 13,
+      "deleted": 0,
+      "untracked": 3,
+      "index_sha256": "bb8aec907c8404aa430ac9285f8ed5c31cb9700ff4af2fa49bfee49962c60f97",
+      "changes_sha256": "079b87a91bb2074de26aed9fada2d4f792834b432aabe92d800c6255d8e48596"
+    },
+    {
+      "path": "voice-profile",
+      "remote": "private origin",
+      "branch": "master",
+      "head": "c5ba8bffd6fee5cbf4db7bf79c2a3225ba837716",
+      "staged": 0,
+      "modified": 3,
+      "deleted": 71,
+      "untracked": 0,
+      "index_sha256": "ad0bd71cad878e40f052b2e285820ef539f5fc60d8a1dc340fe41527da73a146",
+      "changes_sha256": "f96bd694f1d914d95bdb3adcb0434ade20d1b7682742aaf7a95df6a7d216bb74"
+    },
+    {
+      "path": "voice-profile/build",
+      "remote": "local-only",
+      "branch": "master",
+      "head": "dde43642bf0eaf203e079dd921133dc20cb2dbf4",
+      "staged": 0,
+      "modified": 68,
+      "deleted": 56,
+      "untracked": 17,
+      "index_sha256": "7bf2ab1a9e449dfc88fb5d289c49374d1c278f28091ecdffeb3b57d3c2b9a12f",
+      "changes_sha256": "e3f01a341a6eb2ecdcf212e4dbd78c77c336fe7a85524ede816c174d3361164e"
+    }
+  ],
+  "fingerprint": "Excludes session_recovery/. SHA-256 of sorted porcelain v1 lines with no renames and all untracked files. After each line append NUL. For present files also append decimal st_mode, NUL and binary SHA-256. Index fingerprint uses git ls-files --stage -z.",
+  "sha256": {
+    "backend/backends/qwen_finetuned_backend.py": "7b8f454eb27bc1887c5211594d4f1aa7892fd6cbce6e7bb264441420c3ecb126",
+    "backend/utils/chunked_tts.py": "11d38fabad724fd982babfd9048ff7dc926b73a293ed4680794883bcbc614d4f",
+    "data/finetuned_voices/fabian-cinema.json": "63cd7510f5cbe059de748c13d2fa96d73835b089bfd4bfe5fac1518016376d75",
+    "data/finetuned_voices/fabian-podcast.json": "b9317ac06d0692942c278f3055449a1396d51cc560b422257e86458bc41ae58d",
+    "data/finetuned_voices/fabian-regular-v2.json": "ae871ed49991dbaa453ea24c3e886db3582c58abad07166d7efd219717966791",
+    "scripts/finetune_qwen/checkpoint.py": "8b0bb1aa0ce919a556f5469a2b901ab2a8514d6b87f8a478b0e668db9159fed4",
+    "scripts/finetune_qwen/evaluate.py": "18d5fc2aebaabc848a26bfb42eb0d1425cec6748bad93172de58fed0a005a5ca",
+    "session_recovery/README.md": "7bc715caad8fd8a349ba54c543697291b007b866a1116ad19530f54d96d24d42",
+    "session_recovery/RESUME.md": "28bf788b48e3d07ec2275b9b02a3c8d1173f505890f9e9f438c2b44e5de7d34d",
+    "session_recovery/private/El-faro-Cinema.m4b": "8ff1322b47dffb39eee42eedc8848d02d6a3c29e4e73eaf2f76193262ac2bcf0",
+    "session_recovery/private/El-faro-Podcast.m4b": "83f6c89b65b2c55893f2cb5e2aa9fb2af1044f2e7552fddd879f06202ca01e27",
+    "session_recovery/private/El-faro-Regular.m4b": "5c265c7916bec67c4fccb198769f95738eeed82abc42375c2a5bbc1b09106378",
+    "session_recovery/private/run-6.zip": "67086e7094b036fb04e1cc8f4b2d14ffa5d430a3524c9ec0a00015bfa2390c23",
+    "session_recovery/verify.py": "6fd8f3bc5bddc0cc0b59ae11dfbb5f3b56812fe22e29b263628113b06d5f9062",
+    "voice-profile/build/assemble_audiobook.sh": "a6e2b501ef933de77a7149bb64b2065846b2f0948545aeb1144c770c4792232a",
+    "voice-profile/build/astra_review.py": "482464400fdb1c2e1c49c74f47b71e97986ad4249926799091171e8132fea5db",
+    "voice-profile/build/audiobook_capacity.py": "012058a7af3f244674e2188c517954addcd39d080165c1c789368c6e754a529d",
+    "voice-profile/build/audiobook_finetuned.py": "ec8d1636345946b4fb1433a2c196a4a0fc244f4d102c1d8d8b44d9289c2dcbc9",
+    "voice-profile/build/audiobook_progress.py": "cb6dc237e4cc5ad513b57f670eed0561c641a974071947d5c49c9601f815fdce",
+    "voice-profile/build/audiobook_runtime_recovery.py": "5eecdd689e12e15521beba3acb585a50176efae5e558f08ff6b8c3fc62f7a208",
+    "voice-profile/build/barrio_phrasing.py": "075ada3ea6725d3bbe3bfd5b5bdc386cc633da3af9548b567c1a067a0e4f01ac",
+    "voice-profile/build/delivery_match.py": "703691bbd15e30c3092cd7af1b83d77284f0e0ba376a015f17a93a8b6d02be7b",
+    "voice-profile/build/local_listener.py": "b5f578312a8448b16c6fdbce0c64c44222bb1e1a68db1b1ac21b1932cd0ba44a",
+    "voice-profile/build/make_audio.py": "b6bcbc0702aaee8291d723fa8ede407d742aa7e6ab29e8414dc5dd3b2ed49fca",
+    "voice-profile/build/render_book.py": "173cd6f38f438d95044f89f8991b3b8e21b4ee40762b436441e1f9840932e81e",
+    "voice-profile/build/render_phrased.py": "452999c188e529d166a6a033e5df0cb7692d4662fe90e240a31a08ce40fc2ca2",
+    "voice-profile/build/repair_text.py": "e212a19cb28c59146a751792617dd9b39b15d0925a012ce5361c15061d0016fc",
+    "voice-profile/build/review_key.py": "318ba58a5122cb2669298540b6c2c309b8d0b29741f532a45e5cb82815468df9",
+    "voice-profile/build/take_review.py": "3dea14c28c42b430a5b461fc99516cb8c3051fe50f009c0d3098646e05f28101",
+    "voice-profile/build/voice.sh": "5b3ab735cd1474a1068bc81337e8cb32acb4c43217f4769f9f9c57e214c0a5ed",
+    "voice-profile/build/voices/Cinema.json": "a3f9244cba06146d05960a9905687143e95a809fa7d3a1ed7deb6dd1c5d6fd9c",
+    "voice-profile/build/voices/Podcast.json": "97352bc8854e44e1e220112ab619d73145a1d1c98534c4e0517963004008b9fd",
+    "voice-profile/build/voices/README.md": "cb568e64ee85db1b2894391850a25ff77ea4e987a635804b36923095c6e9af01",
+    "voice-profile/build/voices/Regular.json": "22f2c214edaad5ec99dab3e342b67056ee30bfa20e3f5e2c675f7189f480c63e",
+    "voice-profile/finetuning/fabian-cinema/decision.json": "e1ba27e5fb7a4cfc408a93f22c28365ee2785679f53b11e751cdcc83208efc1a",
+    "voice-profile/finetuning/fabian-podcast/decision.json": "7675c885a4bec5b3d905ba3bc7e11e69408ece9030e1aae3edbdc4d3d146260e",
+    "voice-profile/finetuning/fabian-regular-v2/decision.json": "d5be251a8a9b521365e384c884351493d849565f3107304820bf82cbc24fb228",
+    "voice-profile/finetuning/fabian-regular-v2/evaluation.json": "557f450a72d3d9ffab03d03513d125a8eadc3daf923d9af4762a6c9f4d5d7a5d",
+    "voice-profile/finetuning/fabian-regular-v2/model/voicebox_finetune.json": "8ea330c00f555c284281b5ec9373a25ece9d00e42b732b4e1002721a5b5c2f58",
+    "voice-profile/finetuning/fabian-regular-v2/training/contract.json": "23a972e1c6a9b10c7889e34f6be2a8a52eef97037f64c0d088b149337cfa5c52",
+    "voice-profile/finetuning/fabian-regular-v2/training/step-000480.json": "0d12564a67609c9aabf86274cfc1264593ed995d33e63ad6a2d4715a63a44ad8",
+    "voice-profile/finetuning/fabian-regular-v2/training/step-000480.safetensors": "fb485bb45ca198ecadb11ca24457f9ea3745bf0269fc8503555a73005482ad65",
+    "voice-profile/finetuning/modes/diccion/RESULTADOS.md": "1c3b19b25daf4b733a89436ed21d1a7b769f6a6b98af0174ec495ed1b22859f9",
+    "voice-profile/finetuning/modes/diccion/audio/La-estacion-Cinema.m4b": "0d67dcabb0470722e87ffcff051ccfb74dddee15e4a22accd485ee700843dae8",
+    "voice-profile/finetuning/modes/diccion/audio/La-estacion-Podcast.m4b": "2e9402982fb92386f4cb11bbedf601eaafc1df86d30facfd527166eed611557c",
+    "voice-profile/finetuning/modes/diccion/audio/La-estacion-Regular.m4b": "d60534447d81c01586d02f7d01ae8b87eabe42a9ac2418f1c6608abd69a803c5",
+    "voice-profile/finetuning/modes/diccion/audio/cinema-ahora-1.flac": "1d5e2dbb25a6dcc5e8b2c50019a4739f22eda6021b72a6655f10f77002c444cf",
+    "voice-profile/finetuning/modes/diccion/audio/cinema-ahora-2.flac": "ba33c152867d549c9cffc68fe0d64a9183e7ed1f87940d95aaa6ca444ab055fe",
+    "voice-profile/finetuning/modes/diccion/audio/cinema-antes-1.flac": "8935c3f6b78874e7141aeb1b67193d2bd8f424459f314ec4bc38836488455a45",
+    "voice-profile/finetuning/modes/diccion/audio/cinema-antes-2.flac": "04dc0d8df9ffd07e8780d1c9d080c965d489f93c4d07eadc4b9f2da5e2ef94bc",
+    "voice-profile/finetuning/modes/diccion/audio/cinema-libro-2.flac": "dde8613da690815f29c46319120d6af0dde99dd3d4563f67e8aa3644363a8305",
+    "voice-profile/finetuning/modes/diccion/audio/movil-alternativa.flac": "940c342af9be88da6938d0bfdf5831e723f117fb26a5cc1b0a45d5511fd01ce7",
+    "voice-profile/finetuning/modes/diccion/audio/original-1.flac": "aef6681f01e64f221a3073348aba4e115f501b98e8af68712e60034f913c525b",
+    "voice-profile/finetuning/modes/diccion/audio/original-2.flac": "54626d0e895f80d5efb9ff71aae6257db59649e7b4669e1a6e975a560112201e",
+    "voice-profile/finetuning/modes/diccion/audio/original-3.flac": "25a14a0fe28b6dbac29d809454476c531ec238ae636a036bea678c7ac23cafcd",
+    "voice-profile/finetuning/modes/diccion/audio/original-4.flac": "a7dfab0a9ca5e7ae5c04ac603747a1935a096b479cc449f0d1293acab883ab0f",
+    "voice-profile/finetuning/modes/diccion/audio/original-5.flac": "0c25a416f653aa9c6791772a49d8768e4502f8e974ea43c3356a277640867de3",
+    "voice-profile/finetuning/modes/diccion/audio/original-6.flac": "b929fb442951b2d946eef15428548e3cd086d9d2ea95c17df8855be6464fa7e8",
+    "voice-profile/finetuning/modes/diccion/audio/original-7.flac": "c77464c05914d7a83cfb4ea9e2e2af13fd17b08cd80d3d6c1612f1d34b2122c4",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-ahora-1.flac": "334b066fb6df68e452e87d156a5843acb44c05ac40d853ab4124012c8ab69d89",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-ahora-2.flac": "34b597af12d93de7353f7461672932f1ee864b30ef68c81a46f2e551427e3177",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-antes-1.flac": "3f3cc43deef7443d74de05dd4b10a13a706af95491e77db16a68c409baf791a5",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-antes-2.flac": "8d82273cdb29c61a41b7029d4a796d7e9aa4cb8f78166b6894d280bae68c6100",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-elegida-1.flac": "563722544310489f1e27312a6db36b4fd68414759208fea68f68618c65e8a828",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-elegida-2.flac": "47eb17af4c411de693d6b238e0594cefff1df12d4c179587fae7d7c361ea1678",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-elegida-3.flac": "6a51da2991dfee3fb687b7903a2582e2e65b59999b401708d54a905f99a62e3e",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-elegida-4.flac": "4485226e506af1f2147bf4df4b978e1637473831bda7832b65bc2c67eb36dce3",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-elegida-7.flac": "c594924489f2306f259e80773f8ba469663beb2b9c09c9c8ba2c5b57bea64210",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-libro-1.flac": "6afbf39f7599128eb7d17401e0d1d45a9a11cfb63a220efa49908efde6c26120",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-libro-2.flac": "eda4257dfb776af355032ebdcacda272340ccdf10200b7069a80a3a4c9b9eae8",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-1.flac": "dbbb8b52a528fb44d99be21eea6f12a77a83dd0a498e7a7251cc387ab5550548",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-10.flac": "58cc00efac9f7438f9b099355540e274c9eda40248ef175a94e1276014111b40",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-2.flac": "312338ad2edb2dfbffe5210dd68c98355bdddc440c892adcb85930c25dd5b050",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-3.flac": "191593526e68264a3fa6af0a26fcc4528b1e22ae2f0b3c34681037062e137eb2",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-4.flac": "66d1e808a6c50a4fbd361a05319758cb80c5337224e2be968b19b2c1e1fa5155",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-5.flac": "793159a2707e43881f53d7012adc4bb7149866b3ae20497de7140281045902d4",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-6.flac": "6076c6d0d39716b34256b1ea6f6cbb0dd0760fbde980412f970a752ac610b6f4",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-7.flac": "e398dc27b26f4211e24c44fcdf18592a74242db50a3d416375cff9d24f65e39c",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-8.flac": "d5f90d18659ba723dd78c991f95141288ab4641e22ca1efc870b8c7f7422c6ce",
+    "voice-profile/finetuning/modes/diccion/audio/podcast-primera-9.flac": "36bf5b67ef96cde9bec5da9f49e299cb31f5e66c13c47ba074dc7d959dbac72e",
+    "voice-profile/finetuning/modes/diccion/audio/regular-ahora-1.flac": "ed53f62f2b37989859eff12338949b383a87afce0af9a87e2913fd99c8f1627b",
+    "voice-profile/finetuning/modes/diccion/audio/regular-ahora-2.flac": "8646038b9783f81602443a14fc4face33159b7863dc3b8c0329d0ac8c7227b07",
+    "voice-profile/finetuning/modes/diccion/audio/regular-antes-1.flac": "c3424ecc08a54b194b474004ef0d4815534c3ec584d92312f5d400c7ee82d7bb",
+    "voice-profile/finetuning/modes/diccion/audio/regular-antes-2.flac": "953aa7cd22f8ab9dd30024f21f420c4bb2a536704015058ef77ba6989d3dd9de",
+    "voice-profile/finetuning/modes/diccion/audio/regular-libro-1.flac": "a159315078e895c53b8f035ca4353e03977f9e70e9d3d04f2b4d5df9a3ec8e16",
+    "voice-profile/finetuning/modes/diccion/audio/regular-libro-2.flac": "12611d504643baf134b3229334a962682e2a0ae7a247d91d6b8bd39673c74ea1",
+    "voice-profile/finetuning/modes/diccion/ejemplos/averiguen.flac": "873474e33cc3ff4a031aefd3f17affe101057d37b12523a6943f2dfbcaa5e615",
+    "voice-profile/finetuning/modes/diccion/ejemplos/pausa.flac": "866e84a03d1ee5bb0f454cdfce19b373f13732b4aab30df8a64683fd688160bc",
+    "voice-profile/finetuning/modes/diccion/ejemplos/pinguinos.flac": "3ce4fb8f886e5d4b82298e471cb285ec353188b1a679d7f8fbde1d5999a91905",
+    "voice-profile/finetuning/modes/diccion/index.html": "ff06500c5ec098c214f38ebdfbe040b5da7dc8ea38f430cc9554d20b93c5e8af",
+    "voice-profile/finetuning/modes/diccion/resultados.json": "f4ec93d7624579cf5c97935f52597a97d3b87dc3f1b48753234d73f9f5c85c61",
+    "voice-profile/finetuning/modes/training/base/projections.npz": "e4ee285729192bd5c34dc239f9967ecd0c5d91d3120b54128b3dcc3e99d1ae84",
+    "voice-profile/finetuning/modes/training/base/voicebox_finetune.json": "1b94702bac3ba3910d3f83d107b8bc0163d176fc07e9b8d5c991264b0cbbc53d",
+    "voice-profile/finetuning/modes/training/mode_train.py": "deff47460eab19e29e7c66a131f1f43e782f5e9ae18101388e4b4c6aa41e1852",
+    "voice-profile/finetuning/modes/training/speech-diccion.jsonl": "1a36267ea8256480f7019839a95c89ee7f156457263b558cbe37288c7e2085dd",
+    "voice-profile/finetuning/modes/training/verified-diccion.jsonl": "6dd3bab376cb98393ec4ccb1694aa920ed92d9b30c3fcfadecc8012c3e8a1d39",
+    "voice-profile/finetuning/soi_adapt.py": "e5e787ac96ab172de371a0039dd8d0998ae953b984f806f86c7be93d3d3881a4",
+    "voice-profile/finetuning/whisper-small-mlx-45f3915/config.json": "e8f58e638208af66d5d5d67801259dc7a12d199e971967a9f9d33a8e3635668e",
+    "voice-profile/finetuning/whisper-small-mlx-45f3915/weights.npz": "55b6674c9b339702d486e2b1573839a66f8ec8f821ed2886993ef717a86b09f5",
+    "voice-profile/samples/cand-01-sis-ep13-1304s.wav": "e285a232d0afeb7242f2c676f49fdf45809c69a44cf2cf353c08d194c1ce9a04",
+    "voice-profile/samples/cand-02-book-ch17-22348s.wav": "1a60f60c1bd6a22fbe45e4cc20c9a89179d008f9447c366d9bfaab654cb90ee5",
+    "voice-profile/samples/cand-09-book-ch13-18241s.wav": "33b29540afe97e29c9d93fe4e4a174e33e11501d8cc40db1e1db84ff47176e25"
+  }
+}

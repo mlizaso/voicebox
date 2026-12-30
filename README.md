@@ -19,6 +19,7 @@ checkout; upstream downloads do not necessarily contain this fork's changes.
 - [Create a voice and generate audio](#create-a-voice-and-generate-audio)
 - [Generate or resume an audiobook](#generate-or-resume-an-audiobook)
 - [Audiobook command card](AUDIOBOOK_COMMANDS.md)
+- [Resume voice development and play local samples](session_recovery/README.md)
 - [API and MCP](#api-and-mcp)
 - [Project structure](#project-structure)
 - [Backup, relocation, and troubleshooting](#backup-and-relocation)
