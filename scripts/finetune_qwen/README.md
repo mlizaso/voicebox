@@ -42,6 +42,32 @@ they run. Training limits MPS allocations to 45% of the device's recommended
 working set; do not disable the allocator's memory limits. The independent
 verifier and trainer should run sequentially.
 
+## Listening priorities
+
+New verification and evaluation results include `pronunciation_flags` for
+contrasts such as `público/publicó`, `año/ano` and `pingüino/pinguino`.
+These are prompts to check the source and listen to the recording. A recognizer
+can miss or invent an accent. Normalized word scores and acceptance thresholds
+are unchanged. Existing verification cache files retain their original fields.
+Use a fresh evaluation directory after changing the evaluator because its
+source hash is part of the evaluation identity.
+
+To rank unresolved and recurring problems by voice across
+[audiobook reviews](../../docs/AUDIOBOOKS.md#review-spanish-narration), run
+the following from the project root with your own report paths.
+
+```bash
+backend/venv/bin/python -m scripts.finetune_qwen.listening_plan book.review.json demo.review.json
+```
+
+Add `--corpus CORPUS` to audit a complete encoded corpus and suggest up to
+three verified **training** recordings per word. Check the originals against
+the source text, including stress and spelling. For recurrent errors, collect
+more verified readings in similar contexts and compare the next checkpoint
+against the previous one on separate held-out passages. Keep the same script
+and seed for both voices. The plan never writes to the corpus, trains a model,
+or turns generated speech or recognition results into labels.
+
 ## Resume and inspect
 
 Run the **same training command** to resume. The run contract binds model and

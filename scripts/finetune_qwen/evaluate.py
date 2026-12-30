@@ -16,7 +16,7 @@ import soundfile as sf
 
 from .corpus import atomic_json, sha256
 from .data import group_key, read_jsonl, select_reference
-from .verify_corpus import keys
+from .verify_corpus import keys, pronunciation_flags
 
 NOVEL = {
     "validation": [
@@ -423,7 +423,14 @@ def transcribe(output: Path, whisper: Path) -> None:
             raise ValueError(f"Unresolved ASR repetition or empty transcription: {row['variant']}/{row['id']}")
         edits, words = word_error(row["text"], result["text"])
         scored.append(
-            {**row, "transcribed": result["text"], "word_errors": edits, "words": words, "wer": edits / words}
+            {
+                **row,
+                "transcribed": result["text"],
+                "pronunciation_flags": pronunciation_flags(row["text"], result["text"]),
+                "word_errors": edits,
+                "words": words,
+                "wer": edits / words,
+            }
         )
     summary = summarize(scored)
     report = {**summary, "identity": generation["identity"], "results": scored}

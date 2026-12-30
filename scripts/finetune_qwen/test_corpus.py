@@ -1,6 +1,9 @@
 import io
+import json
+import sys
 import zipfile
 from itertools import pairwise
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -11,7 +14,44 @@ from scripts.finetune_qwen.corpus import (
     headroom,
     matched_runs,
     quiet_cut,
+    sha256,
 )
+from scripts.finetune_qwen.verify_corpus import pronunciation_flags, verify
+
+
+def test_pronunciation_flags_align_spanish_marks_around_insertions_and_omissions():
+    assert pronunciation_flags("El niño vio al pingüino y habló.", "Pues el nino vio al pinguino hablo.") == [
+        {"index": 1, "expected": "niño", "heard": "nino", "kind": "tilde"},
+        {"index": 4, "expected": "pingüino", "heard": "pinguino", "kind": "diaeresis"},
+        {"index": 6, "expected": "habló", "heard": "hablo", "kind": "stress"},
+    ]
+    assert pronunciation_flags("Sí, si quieres", "si quieres") == []
+    assert pronunciation_flags("El último año", "El último") == []
+    assert pronunciation_flags("¡AÑO! Café, Noël.", "an\u0303o cafe\u0301 Noel") == []
+    assert pronunciation_flags("El niño habló.", "La niña cantó.") == []
+
+
+def test_corpus_flags_preserve_verified_words_and_legacy_cache(tmp_path, monkeypatch):
+    audio = tmp_path / "clip.wav"
+    audio.write_bytes(b"fixture audio")
+    (tmp_path / "weights.npz").write_bytes(b"fixture recognizer")
+    row = {"id": "clip", "audio": str(audio), "sha256": sha256(audio), "duration": 4, "text": "Ella consegüía."}
+    for split in ("validation", "test", "train"):
+        (tmp_path / f"{split}_raw.jsonl").write_text(json.dumps(row) if split == "train" else "")
+    mock = SimpleNamespace(transcribe=lambda *_args, **_kwargs: {"text": "Ella conseguía.", "segments": []})
+    monkeypatch.setitem(sys.modules, "mlx_whisper", mock)
+    verify(tmp_path, tmp_path)
+    cache = tmp_path / "verification" / "clip.json"
+    saved = json.loads(cache.read_text())
+    assert saved.pop("pronunciation_flags") == [
+        {"index": 1, "expected": "consegüía", "heard": "conseguía", "kind": "diaeresis"}
+    ]
+    assert saved["exact_words"] is True
+    assert json.loads((tmp_path / "train_verified.jsonl").read_text()) == row
+    cache.write_text(json.dumps(saved))
+    monkeypatch.delattr(mock, "transcribe")
+    verify(tmp_path, tmp_path)
+    assert json.loads(cache.read_text()) == saved
 
 
 def test_epub_keeps_words_on_both_sides_of_inline_markup():

@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import json
 import time
+import unicodedata
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from .corpus import WORD, atomic_json, normalized, sha256
@@ -16,6 +18,46 @@ from .corpus import WORD, atomic_json, normalized, sha256
 
 def keys(text: str) -> list[str]:
     return [normalized(match.group()) for match in WORD.finditer(text)]
+
+
+_SPANISH_MARKS = str.maketrans("áéíóúñü", "aeiounu")
+
+
+def _aligned_words(left: list[str], right: list[str]):
+    source = [word.translate(_SPANISH_MARKS) for word in left]
+    target = [word.translate(_SPANISH_MARKS) for word in right]
+    if source == target:
+        # Preserve positions even if nearby accents were swapped ("público publicó").
+        for index in range(len(source)):
+            yield index, index
+        return
+    # Prefer exact words when one of two similar tokens was omitted ("sí si" -> "si").
+    for tag, i, end, j, stop in SequenceMatcher(None, left, right, autojunk=False).get_opcodes():
+        if tag == "replace":
+            match = SequenceMatcher(None, source[i:end], target[j:stop], autojunk=False)
+            for a, b, size in match.get_matching_blocks():
+                for offset in range(size):
+                    yield i + a + offset, j + b + offset
+
+
+def pronunciation_flags(expected: str, actual: str) -> list[dict]:
+    """Flag Spanish spelling contrasts for listening, independently of normalized WER."""
+    reference = WORD.findall(unicodedata.normalize("NFC", expected))
+    heard = WORD.findall(unicodedata.normalize("NFC", actual))
+    left = [word.lower() for word in reference]
+    right = [word.lower() for word in heard]
+    flags = []
+    for i, j in _aligned_words(left, right):
+        if left[i] == right[j]:
+            continue
+        changed = set()
+        for a, b in zip(left[i], right[j], strict=True):
+            if a != b:
+                changed.update((a, b))
+        for kind, marks in (("stress", "áéíóú"), ("tilde", "ñ"), ("diaeresis", "ü")):
+            if not changed.isdisjoint(marks):
+                flags.append({"index": i, "expected": reference[i], "heard": heard[j], "kind": kind})
+    return flags
 
 
 def verify(corpus: Path, model_path: Path, *, limit: int | None = None) -> None:
@@ -65,6 +107,7 @@ def verify(corpus: Path, model_path: Path, *, limit: int | None = None) -> None:
                     "expected": row["text"],
                     "transcribed": actual,
                     "exact_words": keys(actual) == keys(row["text"]),
+                    "pronunciation_flags": pronunciation_flags(row["text"], actual),
                     "words": [word for segment in asr["segments"] for word in segment.get("words", [])],
                 }
                 atomic_json(path, result)

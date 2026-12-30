@@ -160,6 +160,33 @@ def test_matching_quality_and_speed_passes():
     assert summarize(score_rows())["accepted"] is True
 
 
+def test_evaluation_flags_swapped_stress_without_changing_word_scores(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from . import evaluate
+    from .corpus import sha256
+
+    audio = tmp_path / "clip.wav"
+    audio.write_bytes(b"fixture audio")
+    (tmp_path / "weights.npz").write_bytes(b"fixture recognizer")
+    rows = score_rows()
+    for row in rows:
+        row.update(id="clip", audio=str(audio), sha256=sha256(audio), text="público publicó")
+    generation = {"identity": {"evaluation_code_sha256": sha256(Path(evaluate.__file__))}, "results": rows}
+    (tmp_path / "generation-summary.json").write_text(json.dumps(generation))
+    result = {"text": "publicó público", "segments": [{"compression_ratio": 1.0}]}
+    monkeypatch.setitem(sys.modules, "mlx_whisper", SimpleNamespace(transcribe=lambda *_args, **_kwargs: result))
+    evaluate.transcribe(tmp_path, tmp_path)
+    report = json.loads((tmp_path / "evaluation.json").read_text())
+    assert report["accepted"] is True
+    for scored in report["results"]:
+        assert scored["word_errors"] == 0
+        assert scored["pronunciation_flags"] == [
+            {"index": 0, "expected": "público", "heard": "publicó", "kind": "stress"},
+            {"index": 1, "expected": "publicó", "heard": "público", "kind": "stress"},
+        ]
+
+
 @pytest.mark.parametrize(
     ("change", "gate"),
     [
